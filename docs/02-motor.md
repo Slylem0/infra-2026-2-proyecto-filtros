@@ -1,5 +1,79 @@
 # El motor
 
+## Filtros implementados
+
+El motor procesa PPM y PGM binarios sin una biblioteca de procesamiento de imagenes. La
+cadena del servicio es `gris,gaussiano,sobel,otsu`: recibe una imagen de color y entrega una
+imagen binaria en escala de grises. La ecualizacion tambien esta implementada como funcion
+separada; no se aplica implicitamente antes de Otsu en esa cadena.
+
+En los filtros de vecindad se repite el pixel mas cercano cuando una coordenada sale de la
+imagen. Las sumas ponderadas se acumulan en `double` y se redondean al final al entero mas
+cercano, con empate hacia arriba y saturacion entre 0 y 255.
+
+### Gaussiano
+
+El gaussiano separable aplica el nucleo $[1,4,6,4,1]/16$ primero en horizontal y despues en
+vertical. La imagen intermedia se conserva en `double`, sin redondeo entre pasadas. Funciona
+con uno o tres canales. Tambien se implemento la forma directa de 5 x 5 para comparar ambas
+con un hilo: requiere 25 productos por pixel frente a 10 de las dos pasadas separables. Las
+mediciones de ambas aparecen mas abajo.
+
+### Sobel
+
+Sobel recibe un canal y calcula los gradientes horizontal y vertical a partir de la misma
+vecindad de 3 x 3, leida una vez por pixel. La salida es
+$\min(255,\operatorname{redondeo}(\sqrt{g_x^2+g_y^2}))$. Sus versiones secuencial y
+paralela aplican la misma convencion de bordes.
+
+### Histograma, ecualizacion y Otsu
+
+El histograma cuenta los pixeles de cada uno de los 256 niveles en contadores enteros. La
+ecualizacion calcula el acumulado y transforma cada intensidad $v$ mediante
+$\operatorname{redondeo}(255\,(c(v)-c_{\min})/(N-c_{\min}))$. Si la imagen es uniforme,
+el denominador es cero y la implementacion conserva la imagen de entrada.
+
+Otsu utiliza el histograma de su propia entrada para buscar el umbral que maximiza la
+varianza entre clases. Recorre los umbrales de 0 a 254, omite las particiones con una clase
+vacia y conserva el primer umbral cuando hay empate. Los pixeles menores o iguales al umbral
+se convierten en 0 y los demas en 255. Si no existe una particion valida, se usa el umbral 0.
+
+## Paralelizacion con OpenMP
+
+Gaussiano y Sobel reparten las filas mediante `parallel for schedule(static)`. Cada hilo
+escribe posiciones independientes y procesa bandas de filas; como la imagen se almacena por
+filas, el recorrido interior por columnas accede a datos contiguos. La planificacion estatica
+es apropiada para este reparto porque cada fila realiza un trabajo similar. En Gaussiano la
+primera pasada termina antes de comenzar la segunda, que necesita la imagen intermedia.
+
+Para el histograma, cada hilo acumula en sus propios 256 contadores y al final se suman los
+resultados enteros. La variante compartida actualiza un unico histograma usando `atomic` y se
+conserva para comparar tiempos. En la variante privada cada arreglo esta alineado a 64 bytes:
+esto evita que histogramas vecinos compartan una linea de cache de 64 bytes, aunque el efecto
+concreto depende del hardware. Compartir una linea entre hilos que escriben datos distintos
+puede causar *false sharing* y transferencias de coherencia innecesarias; no se midio ese
+efecto por separado en este equipo.
+
+La transformacion de ecualizacion y la binarizacion de Otsu reparten los pixeles contiguos
+con `schedule(static)`. El barrido de 255 umbrales permanece secuencial. Segun Amdahl, si
+$f$ es la fraccion secuencial, la aceleracion ideal esta limitada por
+$S(p) \leq 1/(f+(1-f)/p)$. El barrido no se cronometro por separado: queda pendiente medir
+su tiempo para estimar su fraccion del total; no se puede deducir de la tabla general que toda
+la parte no acelerada corresponda a ese barrido.
+
+## Pruebas de correccion
+
+El repositorio incluye `motor/tests/pruebas.sh`, las pruebas de Gaussiano y Otsu y el
+comparador byte a byte. Las pruebas contrastan imagenes pequeñas con resultados esperados,
+verifican los 256 contadores de los histogramas y comparan los tres filtros y la cadena
+completa en sus versiones secuencial y paralela con 1 y 8 hilos. Tambien cubren imagenes
+uniformes, empates de Otsu y rechazo de imagenes de color cuando se exige un canal.
+
+Las pruebas locales pasaron tras la optimizacion, y la compilacion con `-Wall -Wextra -Werror`
+no mostro avisos. Para reproducirlas en Linux se ejecuta `make -C motor pruebas`; el script
+fija 1 y 8 hilos en las comparaciones de los filtros nuevos. El resultado del CI en GitHub
+queda pendiente de comprobar en un pull request hacia `main`.
+
 ## Medicion del rendimiento
 
 Las mediciones iniciales se realizaron antes de la optimizacion de localidad, el 2 de diciembre
@@ -120,4 +194,5 @@ Para reproducir las mediciones se ejecutan `bench/medir.sh` y
 Mermaid se puede regenerar con `python motor/bench/graficar.py mediciones/motor.csv` desde
 la raiz. `bench/medir_localidad.sh` registra las mediciones y el perfil de cada version;
 la etapa anterior se ejecuta con el commit indicado y la posterior con la optimizacion.
-El resto del informe queda pendiente del issue #11.
+Quedan pendientes la estimacion de la fraccion del barrido de Otsu y el perfilado con
+contadores de cache en Linux; los valores actuales de Windows se conservan identificados.
