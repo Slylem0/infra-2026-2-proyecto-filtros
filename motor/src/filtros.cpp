@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <omp.h>
 #include <stdexcept>
 
 Imagen gris_secuencial(const Imagen& e) {
@@ -134,8 +135,37 @@ Imagen gaussiano_directo(const Imagen& e) {
     return s;
 }
 
-Imagen gaussiano_paralelo(const Imagen&) {
-    throw std::runtime_error("gaussiano: sin implementar");
+Imagen gaussiano_paralelo(const Imagen& e) {
+    const int pesos[] = {1, 4, 6, 4, 1};
+    std::vector<double> intermedia(e.datos.size());
+    Imagen s = e;
+    // Reparte las filas de la pasada horizontal.
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int i = -2; i <= 2; ++i)
+                    suma += pesos[i + 2] * static_cast<double>(e.en(recortar(x + i, e.ancho), y, c));
+                intermedia[(static_cast<std::size_t>(y) * e.ancho + x) * e.canales + c] = suma / 16.0;
+            }
+        }
+    }
+    // Reparte las filas de la pasada vertical.
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int j = -2; j <= 2; ++j) {
+                    const int fila = recortar(y + j, e.alto);
+                    suma += pesos[j + 2] * intermedia[(static_cast<std::size_t>(fila) * e.ancho + x) * e.canales + c];
+                }
+                s.poner(x, y, c, redondear(suma / 16.0));
+            }
+        }
+    }
+    return s;
 }
 
 Imagen sobel_secuencial(const Imagen&) {
@@ -148,8 +178,6 @@ Imagen sobel_paralelo(const Imagen&) {
 
 namespace {
 
-using Histograma = std::array<std::uint64_t, 256>;
-
 // Cuenta los pixeles de cada intensidad.
 Histograma histograma_secuencial(const Imagen& e) {
     if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
@@ -160,8 +188,43 @@ Histograma histograma_secuencial(const Imagen& e) {
 
 }  // namespace
 
-Imagen ecualizar_secuencial(const Imagen& e) {
-    const Histograma histograma = histograma_secuencial(e);
+Histograma histograma_paralelo(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
+    // Reserva un histograma alineado para cada hilo.
+    struct alignas(64) HistogramaHilo { Histograma valores{}; };
+    std::vector<HistogramaHilo> privados(static_cast<std::size_t>(omp_get_max_threads()));
+    #pragma omp parallel
+    {
+        Histograma& local = privados[static_cast<std::size_t>(omp_get_thread_num())].valores;
+        #pragma omp for schedule(static)
+        for (int y = 0; y < e.alto; ++y)
+            for (int x = 0; x < e.ancho; ++x) ++local[e.en(x, y, 0)];
+    }
+    // Suma los histogramas privados.
+    Histograma resultado{};
+    for (const auto& privado : privados)
+        for (std::size_t v = 0; v < resultado.size(); ++v) resultado[v] += privado.valores[v];
+    return resultado;
+}
+
+Histograma histograma_compartido(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
+    Histograma resultado{};
+    // Actualiza los contadores compartidos con operaciones atomicas.
+    #pragma omp parallel for schedule(static)
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            const unsigned char pixel = e.en(x, y, 0);
+            #pragma omp atomic update
+            ++resultado[pixel];
+        }
+    }
+    return resultado;
+}
+
+namespace {
+
+Imagen ecualizar(const Imagen& e, const Histograma& histograma, bool paralelo) {
     Histograma acumulado{};
     std::uint64_t suma = 0;
     std::uint64_t minimo = 0;
@@ -175,6 +238,7 @@ Imagen ecualizar_secuencial(const Imagen& e) {
     // Conserva la imagen uniforme cuando el denominador es cero.
     if (suma == minimo) return salida;
     // Aplica la transformacion de intensidades.
+    #pragma omp parallel for schedule(static) if(paralelo)
     for (std::size_t i = 0; i < e.datos.size(); ++i) {
         const auto valor = acumulado[e.datos[i]] - minimo;
         salida.datos[i] = redondear(static_cast<double>(valor) * 255.0 / static_cast<double>(suma - minimo));
@@ -182,9 +246,7 @@ Imagen ecualizar_secuencial(const Imagen& e) {
     return salida;
 }
 
-Imagen otsu_secuencial(const Imagen& e) {
-    const Histograma histograma = histograma_secuencial(e);
-    const std::uint64_t total = static_cast<std::uint64_t>(e.datos.size());
+int umbral_otsu(const Histograma& histograma, std::uint64_t total) {
     double suma_total = 0.0;
     for (std::size_t v = 0; v < histograma.size(); ++v)
         suma_total += static_cast<double>(v) * static_cast<double>(histograma[v]);
@@ -209,13 +271,32 @@ Imagen otsu_secuencial(const Imagen& e) {
             umbral = t;
         }
     }
+    return umbral;
+}
+
+Imagen binarizar(const Imagen& e, int umbral, bool paralelo) {
     Imagen salida = e;
     // Binariza la imagen con el umbral seleccionado.
+    #pragma omp parallel for schedule(static) if(paralelo)
     for (std::size_t i = 0; i < e.datos.size(); ++i)
         salida.datos[i] = e.datos[i] <= umbral ? 0 : 255;
     return salida;
 }
 
-Imagen otsu_paralelo(const Imagen&) {
-    throw std::runtime_error("otsu: sin implementar");
+}  // namespace
+
+Imagen ecualizar_secuencial(const Imagen& e) {
+    return ecualizar(e, histograma_secuencial(e), false);
+}
+
+Imagen ecualizar_paralelo(const Imagen& e) {
+    return ecualizar(e, histograma_paralelo(e), true);
+}
+
+Imagen otsu_secuencial(const Imagen& e) {
+    return binarizar(e, umbral_otsu(histograma_secuencial(e), e.datos.size()), false);
+}
+
+Imagen otsu_paralelo(const Imagen& e) {
+    return binarizar(e, umbral_otsu(histograma_paralelo(e), e.datos.size()), true);
 }

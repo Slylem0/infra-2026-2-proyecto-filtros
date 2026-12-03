@@ -27,6 +27,10 @@ revisar "gaussiano separable y directo sobre imágenes pequeñas" ./prueba-gauss
 ./motor gaussiano tests/datos/entrada.ppm "$trabajo/gaussiano.ppm" --secuencial
 revisar "gaussiano sobre la imagen de prueba" ./comparar "$trabajo/gaussiano.ppm" tests/datos/gaussiano.ppm
 revisar "histograma, ecualizacion y otsu secuencial" ./prueba-otsu
+for hilos in 1 8; do
+    revisar "gaussiano con $hilos hilos" env OMP_DYNAMIC=FALSE OMP_NUM_THREADS="$hilos" ./prueba-gaussiano
+    revisar "histograma, ecualizacion y otsu con $hilos hilos" env OMP_DYNAMIC=FALSE OMP_NUM_THREADS="$hilos" ./prueba-otsu
+done
 printf 'P5\n4 1\n255\n\000\000\012\024' > "$trabajo/otsu-entrada.pgm"
 printf 'P5\n4 1\n255\n\000\000\377\377' > "$trabajo/otsu-esperado.pgm"
 ./motor otsu "$trabajo/otsu-entrada.pgm" "$trabajo/otsu-salida.pgm" --secuencial
@@ -55,6 +59,24 @@ for filtro in gris caja; do
     ./motor "$filtro" "$trabajo/grande.ppm" "$trabajo/$filtro-sec" --secuencial
     revisar "$filtro idéntico con uno y con varios hilos" \
         ./comparar "$trabajo/$filtro-par" "$trabajo/$filtro-sec"
+done
+
+echo "Gaussiano y Otsu paralelo contra secuencial:"
+revisar "preparar imagen en grises" ./motor gris "$trabajo/grande.ppm" "$trabajo/grande.pgm" --secuencial
+for filtro in gaussiano otsu; do
+    if ! ./motor "$filtro" "$trabajo/grande.pgm" "$trabajo/$filtro-sec.pgm" --secuencial; then
+        echo "  FALLA $filtro secuencial"
+        fallos=$((fallos + 1))
+        continue
+    fi
+    for hilos in 1 8; do
+        if env OMP_DYNAMIC=FALSE OMP_NUM_THREADS="$hilos" ./motor "$filtro" "$trabajo/grande.pgm" "$trabajo/$filtro-par.pgm"; then
+            revisar "$filtro identico con $hilos hilos" ./comparar "$trabajo/$filtro-par.pgm" "$trabajo/$filtro-sec.pgm"
+        else
+            echo "  FALLA $filtro con $hilos hilos"
+            fallos=$((fallos + 1))
+        fi
+    done
 done
 
 echo "Filtro desconocido:"
