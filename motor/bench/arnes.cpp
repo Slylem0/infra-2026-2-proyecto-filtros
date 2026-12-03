@@ -18,6 +18,13 @@
 namespace {
 
 Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial) {
+    // Ejecuta la cadena completa sobre una imagen en color.
+    if (filtro == "cadena") {
+        Imagen img = secuencial ? gris_secuencial(entrada) : gris_paralelo(entrada);
+        img = secuencial ? gaussiano_secuencial(img) : gaussiano_paralelo(img);
+        img = secuencial ? sobel_secuencial(img) : sobel_paralelo(img);
+        return secuencial ? otsu_secuencial(img) : otsu_paralelo(img);
+    }
     // Ejecuta la forma directa para medirla.
     if (filtro == "gaussiano-directo") return gaussiano_directo(entrada);
     if (filtro == "gris") return secuencial ? gris_secuencial(entrada) : gris_paralelo(entrada);
