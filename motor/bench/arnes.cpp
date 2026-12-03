@@ -18,6 +18,15 @@
 namespace {
 
 Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial) {
+    // Ejecuta la cadena completa sobre una imagen en color.
+    if (filtro == "cadena") {
+        Imagen img = secuencial ? gris_secuencial(entrada) : gris_paralelo(entrada);
+        img = secuencial ? gaussiano_secuencial(img) : gaussiano_paralelo(img);
+        img = secuencial ? sobel_secuencial(img) : sobel_paralelo(img);
+        return secuencial ? otsu_secuencial(img) : otsu_paralelo(img);
+    }
+    // Ejecuta la forma directa para medirla.
+    if (filtro == "gaussiano-directo") return gaussiano_directo(entrada);
     if (filtro == "gris") return secuencial ? gris_secuencial(entrada) : gris_paralelo(entrada);
     if (filtro == "caja") return secuencial ? caja_secuencial(entrada) : caja_paralelo(entrada);
     if (filtro == "gaussiano") {
@@ -55,20 +64,33 @@ int main(int argc, char** argv) {
         std::cerr << "arnes: repeticiones tiene que ser al menos 1\n";
         return 2;
     }
+    const bool medir_histograma = filtro == "histograma-privado" || filtro == "histograma-compartido";
+    if (medir_histograma && secuencial) {
+        std::cerr << "arnes: los histogramas de comparacion son paralelos\n";
+        return 2;
+    }
 
     try {
         const Imagen entrada = leer(ruta);
-        const int hilos = secuencial ? 1 : omp_get_max_threads();
+        const int hilos = (secuencial || filtro == "gaussiano-directo") ? 1 : omp_get_max_threads();
         if (encabezado) std::cout << "filtro,hilos,repeticion,milisegundos\n";
 
         std::vector<double> medidas;
         for (int r = 1; r <= repeticiones; ++r) {
             const double inicio = omp_get_wtime();
-            const Imagen salida = aplicar(filtro, entrada, secuencial);
-            const double ms = (omp_get_wtime() - inicio) * 1000.0;
-            // La imagen de salida se usa aquí para que el compilador no
-            // pueda eliminar la llamada al filtro.
-            if (salida.datos.empty()) throw std::runtime_error("el filtro devolvió una imagen vacía");
+            double ms;
+            if (medir_histograma) {
+                const Histograma salida = filtro == "histograma-privado"
+                                              ? histograma_paralelo(entrada) : histograma_compartido(entrada);
+                ms = (omp_get_wtime() - inicio) * 1000.0;
+                std::uint64_t total = 0;
+                for (std::uint64_t cantidad : salida) total += cantidad;
+                if (total != entrada.datos.size()) throw std::runtime_error("histograma incompleto");
+            } else {
+                const Imagen salida = aplicar(filtro, entrada, secuencial);
+                ms = (omp_get_wtime() - inicio) * 1000.0;
+                if (salida.datos.empty()) throw std::runtime_error("el filtro devolvió una imagen vacía");
+            }
             medidas.push_back(ms);
             std::cout << filtro << "," << hilos << "," << r << "," << ms << "\n";
         }

@@ -2,6 +2,8 @@
 #define FILTROS_HPP
 
 #include "imagen.hpp"
+#include <array>
+#include <cstdint>
 
 // Escala de grises con la ponderación BT.601. Entra un PPM de color y sale
 // un PGM de un canal. Cada píxel de salida depende solo del píxel de entrada
@@ -17,12 +19,20 @@ Imagen caja_paralelo(const Imagen& e);
 // Desenfoque gaussiano separable con el núcleo binomial [1 4 6 4 1]/16, en
 // una pasada horizontal y otra vertical sobre el resultado intermedio.
 Imagen gaussiano_secuencial(const Imagen& e);
+// Desenfoque gaussiano con el nucleo directo de 5x5.
+Imagen gaussiano_directo(const Imagen& e);
 Imagen gaussiano_paralelo(const Imagen& e);
 
 // Magnitud del gradiente de Sobel sobre una imagen de un canal.
 Imagen sobel_secuencial(const Imagen& e);
 Imagen sobel_paralelo(const Imagen& e);
 
+// Ecualiza los niveles de una imagen en escala de grises.
+Imagen ecualizar_secuencial(const Imagen& e);
+Imagen ecualizar_paralelo(const Imagen& e);
+using Histograma = std::array<std::uint64_t, 256>;
+Histograma histograma_paralelo(const Imagen& e);
+Histograma histograma_compartido(const Imagen& e);
 // Umbral de Otsu: busca el umbral que maximiza la varianza entre clases del
 // histograma y binariza con él.
 Imagen otsu_secuencial(const Imagen& e);
