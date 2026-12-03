@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
 
       - name: Instalar build-wrapper
-        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@v8
+        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
 
       # El analizador de C++ necesita saber cómo se compila cada archivo:
       # build-wrapper observa el make y deja compile_commands.json.
@@ -38,7 +38,7 @@ jobs:
         run: build-wrapper-linux-x86-64 --out-dir "$BUILD_WRAPPER_OUT_DIR" make -C motor clean all
 
       - name: Análisis de SonarQube Cloud
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
