@@ -2,7 +2,8 @@
 
 ## Medicion del rendimiento
 
-Las mediciones se realizaron el 2 de diciembre de 2026 en Windows con un AMD Ryzen 5 5600G,
+Las mediciones iniciales se realizaron antes de la optimizacion de localidad, el 2 de diciembre
+de 2026 en Windows con un AMD Ryzen 5 5600G,
 6 nucleos fisicos y 12 hilos logicos, 16.423.522.304 bytes de memoria RAM (aproximadamente
 15,30 GiB) y g++ 13.2.0 (MSYS2 UCRT64). Se compilo con C++17, `-O2`, `-Wall`,
 `-Wextra`, `-Werror` y `-fopenmp`.
@@ -76,8 +77,47 @@ El tiempo compartido fue mayor en las cuatro configuraciones de esta corrida; lo
 por si solos no identifican la causa. Las pruebas locales verificaron los 256 contadores de
 ambas variantes y la igualdad de los filtros y la cadena con 1 y 8 hilos.
 
+## Perfilado y optimizacion de localidad
+
+Se eligio Otsu porque obtuvo la menor eficiencia de los tres filtros a 8 hilos en la tabla
+inicial: 0,354. Antes, la funcion de binarizacion copiaba todos los pixeles de la entrada a
+la salida y despues los sobrescribia. Se reemplazo esa copia por la reserva e inicializacion
+de la salida, que luego se llena con los valores binarios. Asi se elimina una lectura completa
+de la imagen de entrada durante la copia, aunque la reserva sigue inicializando la salida y
+no se ha medido directamente el trafico de cache. Los histogramas privados ya estaban
+alineados a 64 bytes antes de esta comparacion.
+
+Se uso la misma imagen en grises de 4096 x 4096, la misma maquina y compilador, y el mismo
+arnes. Cada mediana descarta la primera de cinco repeticiones. La version anterior corresponde
+al commit `18d0c28`; los datos originales estan en
+[`localidad-antes.csv`](../mediciones/localidad-antes.csv) y
+[`localidad-despues.csv`](../mediciones/localidad-despues.csv).
+
+| Hilos | Antes (ms) | Despues (ms) |
+|---:|---:|---:|
+| 1 | 22,00 | 18,50 |
+| 2 | 10,50 | 10,50 |
+| 4 | 6,50 | 7,50 |
+| 8 | 6,00 | 6,00 |
+
+Con 8 hilos no se observo mejora en la mediana. Con 4 hilos el tiempo fue mayor, y con un
+hilo fue menor; una sola serie y la resolucion del reloj no permiten concluir que esas
+diferencias sean reproducibles ni atribuirlas a la cache. Las pruebas de los filtros y de la
+cadena siguieron pasando byte a byte con 1 y 8 hilos.
+
+Se ejecuto `/usr/bin/time -v` de MSYS2 sobre 50 llamadas al mismo arnes con 8 hilos. El tiempo
+total de pared fue 0,42 s antes y 0,41 s despues, incluyendo el arranque y la lectura inicial
+de la imagen. Las salidas completas estan en
+[`perfilado-antes.md`](../mediciones/perfilado-antes.md) y
+[`perfilado-despues.md`](../mediciones/perfilado-despues.md). Esos tiempos tampoco prueban
+una mejora reproducible. El RSS informado (13.228 KiB en ambos casos) no es fiable para el
+proceso nativo en este entorno: es menor que los 16 MiB de pixeles de entrada por si solos.
+Esta herramienta no midio fallos de cache; para explicar el comportamiento de localidad
+queda pendiente un perfilado valido con contadores de cache en Linux.
+
 Para reproducir las mediciones se ejecutan `bench/medir.sh` y
 `bench/medir_comparaciones.sh` desde `motor/` con la ruta a la imagen generada. El bloque
 Mermaid se puede regenerar con `python motor/bench/graficar.py mediciones/motor.csv` desde
-la raiz. El analisis del perfilador, la optimizacion de localidad
-y el resto del informe quedan pendientes del issue #10 y del #11.
+la raiz. `bench/medir_localidad.sh` registra las mediciones y el perfil de cada version;
+la etapa anterior se ejecuta con el commit indicado y la posterior con la optimizacion.
+El resto del informe queda pendiente del issue #11.

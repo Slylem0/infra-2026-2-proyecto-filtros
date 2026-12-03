@@ -324,7 +324,12 @@ int umbral_otsu(const Histograma& histograma, std::uint64_t total) {
 }
 
 Imagen binarizar(const Imagen& e, int umbral, bool paralelo) {
-    Imagen salida = e;
+    // Reserva la salida sin copiar los pixeles de entrada.
+    Imagen salida;
+    salida.ancho = e.ancho;
+    salida.alto = e.alto;
+    salida.canales = e.canales;
+    salida.datos.resize(e.datos.size());
     // Binariza la imagen con el umbral seleccionado.
     #pragma omp parallel for schedule(static) if(paralelo)
     for (std::size_t i = 0; i < e.datos.size(); ++i)
