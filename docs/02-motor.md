@@ -22,16 +22,16 @@ mediciones de ambas aparecen mas abajo.
 ### Sobel
 
 Sobel recibe un canal y calcula los gradientes horizontal y vertical a partir de la misma
-vecindad de 3 x 3, leida una vez por pixel. La salida es
-$\min(255,\operatorname{redondeo}(\sqrt{g_x^2+g_y^2}))$. Sus versiones secuencial y
-paralela aplican la misma convencion de bordes.
+vecindad de 3 x 3, leida una vez por pixel. La salida es la magnitud
+$\sqrt{g_x^2+g_y^2}$, redondeada y limitada a 255. Sus versiones secuencial y paralela
+aplican la misma convencion de bordes.
 
 ### Histograma, ecualizacion y Otsu
 
 El histograma cuenta los pixeles de cada uno de los 256 niveles en contadores enteros. La
-ecualizacion calcula el acumulado y transforma cada intensidad $v$ mediante
-$\operatorname{redondeo}(255\,(c(v)-c_{\min})/(N-c_{\min}))$. Si la imagen es uniforme,
-el denominador es cero y la implementacion conserva la imagen de entrada.
+ecualizacion calcula el acumulado y transforma cada intensidad $v$ redondeando el resultado
+de $255(c(v)-c_{min})/(N-c_{min})$. Si la imagen es uniforme, el denominador es cero y la
+implementacion conserva la imagen de entrada.
 
 Otsu utiliza el histograma de su propia entrada para buscar el umbral que maximiza la
 varianza entre clases. Recorre los umbrales de 0 a 254, omite las particiones con una clase
