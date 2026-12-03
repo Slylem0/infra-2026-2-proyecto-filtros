@@ -82,8 +82,54 @@ Imagen caja_paralelo(const Imagen& e) {
     return s;
 }
 
-Imagen gaussiano_secuencial(const Imagen&) {
-    throw std::runtime_error("gaussiano: sin implementar");
+Imagen gaussiano_secuencial(const Imagen& e) {
+    const int pesos[] = {1, 4, 6, 4, 1};
+    std::vector<double> intermedia(e.datos.size());
+    Imagen s = e;
+    // Aplica el nucleo horizontal y guarda el resultado intermedio.
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int i = -2; i <= 2; ++i)
+                    suma += pesos[i + 2] * static_cast<double>(e.en(recortar(x + i, e.ancho), y, c));
+                intermedia[(static_cast<std::size_t>(y) * e.ancho + x) * e.canales + c] = suma / 16.0;
+            }
+        }
+    }
+    // Aplica el nucleo vertical y redondea el resultado.
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int j = -2; j <= 2; ++j) {
+                    const int fila = recortar(y + j, e.alto);
+                    suma += pesos[j + 2] * intermedia[(static_cast<std::size_t>(fila) * e.ancho + x) * e.canales + c];
+                }
+                s.poner(x, y, c, redondear(suma / 16.0));
+            }
+        }
+    }
+    return s;
+}
+
+Imagen gaussiano_directo(const Imagen& e) {
+    const int pesos[] = {1, 4, 6, 4, 1};
+    Imagen s = e;
+    // Aplica el nucleo de 5x5 en una sola pasada.
+    for (int y = 0; y < e.alto; ++y) {
+        for (int x = 0; x < e.ancho; ++x) {
+            for (int c = 0; c < e.canales; ++c) {
+                double suma = 0.0;
+                for (int j = -2; j <= 2; ++j)
+                    for (int i = -2; i <= 2; ++i)
+                        suma += pesos[i + 2] * pesos[j + 2] * static_cast<double>(
+                            e.en(recortar(x + i, e.ancho), recortar(y + j, e.alto), c));
+                s.poner(x, y, c, redondear(suma / 256.0));
+            }
+        }
+    }
+    return s;
 }
 
 Imagen gaussiano_paralelo(const Imagen&) {

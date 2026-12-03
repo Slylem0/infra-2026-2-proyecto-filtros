@@ -23,6 +23,9 @@ revisar() {
 }
 
 echo "Salida esperada, calculada aparte:"
+revisar "gaussiano separable y directo sobre imágenes pequeñas" ./prueba-gaussiano
+./motor gaussiano tests/datos/entrada.ppm "$trabajo/gaussiano.ppm" --secuencial
+revisar "gaussiano sobre la imagen de prueba" ./comparar "$trabajo/gaussiano.ppm" tests/datos/gaussiano.ppm
 ./motor gris tests/datos/entrada.ppm "$trabajo/gris.pgm"
 revisar "gris sobre la imagen de prueba" ./comparar "$trabajo/gris.pgm" tests/datos/gris.pgm
 ./motor caja tests/datos/entrada.ppm "$trabajo/caja.ppm"

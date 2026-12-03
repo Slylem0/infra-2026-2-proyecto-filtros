@@ -3,6 +3,8 @@ motor/motor
 motor/comparar
 motor/generar
 motor/arnes
+motor/prueba-gaussiano
+motor/*.exe
 *.o
 
 # imágenes de trabajo: la de medición la escribe el generador

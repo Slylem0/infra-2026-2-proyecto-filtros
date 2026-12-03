@@ -17,6 +17,8 @@ Imagen caja_paralelo(const Imagen& e);
 // Desenfoque gaussiano separable con el núcleo binomial [1 4 6 4 1]/16, en
 // una pasada horizontal y otra vertical sobre el resultado intermedio.
 Imagen gaussiano_secuencial(const Imagen& e);
+// Desenfoque gaussiano con el nucleo directo de 5x5.
+Imagen gaussiano_directo(const Imagen& e);
 Imagen gaussiano_paralelo(const Imagen& e);
 
 // Magnitud del gradiente de Sobel sobre una imagen de un canal.

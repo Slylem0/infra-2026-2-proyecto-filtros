@@ -18,6 +18,8 @@
 namespace {
 
 Imagen aplicar(const std::string& filtro, const Imagen& entrada, bool secuencial) {
+    // Ejecuta la forma directa para medirla.
+    if (filtro == "gaussiano-directo") return gaussiano_directo(entrada);
     if (filtro == "gris") return secuencial ? gris_secuencial(entrada) : gris_paralelo(entrada);
     if (filtro == "caja") return secuencial ? caja_secuencial(entrada) : caja_paralelo(entrada);
     if (filtro == "gaussiano") {
@@ -58,7 +60,7 @@ int main(int argc, char** argv) {
 
     try {
         const Imagen entrada = leer(ruta);
-        const int hilos = secuencial ? 1 : omp_get_max_threads();
+        const int hilos = (secuencial || filtro == "gaussiano-directo") ? 1 : omp_get_max_threads();
         if (encabezado) std::cout << "filtro,hilos,repeticion,milisegundos\n";
 
         std::vector<double> medidas;
