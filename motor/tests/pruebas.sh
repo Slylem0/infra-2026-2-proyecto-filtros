@@ -26,6 +26,11 @@ echo "Salida esperada, calculada aparte:"
 revisar "gaussiano separable y directo sobre imágenes pequeñas" ./prueba-gaussiano
 ./motor gaussiano tests/datos/entrada.ppm "$trabajo/gaussiano.ppm" --secuencial
 revisar "gaussiano sobre la imagen de prueba" ./comparar "$trabajo/gaussiano.ppm" tests/datos/gaussiano.ppm
+revisar "histograma, ecualizacion y otsu secuencial" ./prueba-otsu
+printf 'P5\n4 1\n255\n\000\000\012\024' > "$trabajo/otsu-entrada.pgm"
+printf 'P5\n4 1\n255\n\000\000\377\377' > "$trabajo/otsu-esperado.pgm"
+./motor otsu "$trabajo/otsu-entrada.pgm" "$trabajo/otsu-salida.pgm" --secuencial
+revisar "otsu sobre la imagen de prueba" ./comparar "$trabajo/otsu-salida.pgm" "$trabajo/otsu-esperado.pgm"
 ./motor gris tests/datos/entrada.ppm "$trabajo/gris.pgm"
 revisar "gris sobre la imagen de prueba" ./comparar "$trabajo/gris.pgm" tests/datos/gris.pgm
 ./motor caja tests/datos/entrada.ppm "$trabajo/caja.ppm"

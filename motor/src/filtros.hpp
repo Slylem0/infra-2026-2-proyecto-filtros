@@ -25,6 +25,8 @@ Imagen gaussiano_paralelo(const Imagen& e);
 Imagen sobel_secuencial(const Imagen& e);
 Imagen sobel_paralelo(const Imagen& e);
 
+// Ecualiza los niveles de una imagen en escala de grises.
+Imagen ecualizar_secuencial(const Imagen& e);
 // Umbral de Otsu: busca el umbral que maximiza la varianza entre clases del
 // histograma y binariza con él.
 Imagen otsu_secuencial(const Imagen& e);

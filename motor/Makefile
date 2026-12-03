@@ -19,10 +19,13 @@ arnes: bench/arnes.cpp src/filtros.cpp src/imagen.cpp
 prueba-gaussiano: tests/gaussiano.cpp src/filtros.cpp src/imagen.cpp
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ $^
 
-pruebas: all prueba-gaussiano
+prueba-otsu: tests/otsu.cpp src/filtros.cpp src/imagen.cpp
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ $^
+
+pruebas: all prueba-gaussiano prueba-otsu
 	bash tests/pruebas.sh
 
 clean:
-	rm -f $(BIN) prueba-gaussiano
+	rm -f $(BIN) prueba-gaussiano prueba-otsu
 
 .PHONY: all pruebas clean

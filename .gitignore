@@ -4,6 +4,7 @@ motor/comparar
 motor/generar
 motor/arnes
 motor/prueba-gaussiano
+motor/prueba-otsu
 motor/*.exe
 *.o
 

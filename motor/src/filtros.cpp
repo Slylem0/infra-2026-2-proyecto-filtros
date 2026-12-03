@@ -1,5 +1,7 @@
 #include "filtros.hpp"
 
+#include <array>
+#include <cstdint>
 #include <stdexcept>
 
 Imagen gris_secuencial(const Imagen& e) {
@@ -144,8 +146,74 @@ Imagen sobel_paralelo(const Imagen&) {
     throw std::runtime_error("sobel: sin implementar");
 }
 
-Imagen otsu_secuencial(const Imagen&) {
-    throw std::runtime_error("otsu: sin implementar");
+namespace {
+
+using Histograma = std::array<std::uint64_t, 256>;
+
+// Cuenta los pixeles de cada intensidad.
+Histograma histograma_secuencial(const Imagen& e) {
+    if (e.canales != 1) throw std::runtime_error("histograma espera una imagen de un canal");
+    Histograma histograma{};
+    for (unsigned char pixel : e.datos) ++histograma[pixel];
+    return histograma;
+}
+
+}  // namespace
+
+Imagen ecualizar_secuencial(const Imagen& e) {
+    const Histograma histograma = histograma_secuencial(e);
+    Histograma acumulado{};
+    std::uint64_t suma = 0;
+    std::uint64_t minimo = 0;
+    // Calcula la distribucion acumulada.
+    for (std::size_t v = 0; v < histograma.size(); ++v) {
+        suma += histograma[v];
+        acumulado[v] = suma;
+        if (minimo == 0 && suma != 0) minimo = suma;
+    }
+    Imagen salida = e;
+    // Conserva la imagen uniforme cuando el denominador es cero.
+    if (suma == minimo) return salida;
+    // Aplica la transformacion de intensidades.
+    for (std::size_t i = 0; i < e.datos.size(); ++i) {
+        const auto valor = acumulado[e.datos[i]] - minimo;
+        salida.datos[i] = redondear(static_cast<double>(valor) * 255.0 / static_cast<double>(suma - minimo));
+    }
+    return salida;
+}
+
+Imagen otsu_secuencial(const Imagen& e) {
+    const Histograma histograma = histograma_secuencial(e);
+    const std::uint64_t total = static_cast<std::uint64_t>(e.datos.size());
+    double suma_total = 0.0;
+    for (std::size_t v = 0; v < histograma.size(); ++v)
+        suma_total += static_cast<double>(v) * static_cast<double>(histograma[v]);
+
+    std::uint64_t cantidad_fondo = 0;
+    double suma_fondo = 0.0;
+    double mejor_varianza = -1.0;
+    int umbral = 0;
+    // Busca el primer umbral con la mayor varianza entre clases.
+    for (int t = 0; t < 255; ++t) {
+        cantidad_fondo += histograma[t];
+        suma_fondo += static_cast<double>(t) * static_cast<double>(histograma[t]);
+        const std::uint64_t cantidad_objeto = total - cantidad_fondo;
+        if (cantidad_fondo == 0 || cantidad_objeto == 0) continue;
+        const double media_fondo = suma_fondo / static_cast<double>(cantidad_fondo);
+        const double media_objeto = (suma_total - suma_fondo) / static_cast<double>(cantidad_objeto);
+        const double diferencia = media_fondo - media_objeto;
+        const double varianza = static_cast<double>(cantidad_fondo) * static_cast<double>(cantidad_objeto) *
+                                diferencia * diferencia;
+        if (varianza > mejor_varianza) {
+            mejor_varianza = varianza;
+            umbral = t;
+        }
+    }
+    Imagen salida = e;
+    // Binariza la imagen con el umbral seleccionado.
+    for (std::size_t i = 0; i < e.datos.size(); ++i)
+        salida.datos[i] = e.datos[i] <= umbral ? 0 : 255;
+    return salida;
 }
 
 Imagen otsu_paralelo(const Imagen&) {
