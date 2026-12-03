@@ -61,3 +61,46 @@ Para mirar las salidas:
 ```console
 $ docker run --rm -v filtros_lote:/datos alpine ls -l /datos/salida
 ```
+
+## Throughput medido
+
+64 imágenes de 1024x1024, cadena `gris,gaussiano,sobel,otsu`, concurrencia 8 y
+**2 hilos por trabajador** (`OMP_NUM_THREADS=2`, `cpus: 2`). AMD Ryzen 5 5600H
+(6 núcleos, 12 hilos), Linux, Docker 29.9.2, 3 de diciembre de 2026. Es otra
+máquina que la de `mediciones/motor.csv`, así que no se comparan entre sí.
+
+Cinco corridas por escenario, alternando 1 y 4 trabajadores y recreando los
+contenedores. Se reporta la mediana de las cuatro últimas, como en el motor;
+las diez filas están en [`servicio.csv`](../../mediciones/servicio.csv), en el
+orden en que se corrieron.
+
+| Trabajadores | Hilos por trabajador | Mediana (s) | Rango de las 4 (s) | Imágenes/s |
+|---:|---:|---:|---:|---:|
+| 1 | 2 | 2,490 | 2,266 – 2,580 | 25,7 |
+| 4 | 2 | 0,663 | 0,600 – 0,848 | 96,6 |
+
+Con cuatro trabajadores el throughput es 3,76 veces mayor. Cada réplica está
+limitada a 2 CPU: con una sola, las 8 peticiones en vuelo compiten por esas 2
+CPU aunque la máquina tenga más; con cuatro, el límite conjunto sube a 8 de
+los 12 hilos lógicos. La ganancia viene de esa capacidad adicional, no de que
+cada imagen se procese más rápido. Sin el límite por réplica, un solo
+trabajador podría usar toda la máquina y la diferencia sería otra.
+
+No llega a 4. Son compatibles con eso que 8 hilos no caben en 6 núcleos
+físicos y que el reparto no es parejo (en las corridas de cuatro réplicas
+cada una recibió entre 10 y 25 imágenes, con 16 como reparto ideal), pero
+no se midió cuánto aporta cada causa.
+
+Límites de la medición: el equipo no era dedicado (cada corrida empezó con
+menos del 10 % de CPU en uso, pero no se controló la carga durante ella). Con
+1 trabajador el tiempo subió de 2,099 s a 2,580 s entre la primera y la última
+corrida, y no se identificó la causa. Una tanda anterior se descartó completa
+porque otros procesos cargaron la máquina mientras corría. Los lotes de 0,6 a
+0,8 s son cortos, así que sus cifras son más sensibles al ruido.
+
+Para repetirla, desde `deploy/local/` (agrega una fila por corrida):
+
+```console
+$ TRABAJADORES=1 docker compose up --build --scale trabajador=1
+$ TRABAJADORES=4 docker compose up --build --scale trabajador=4
+```
