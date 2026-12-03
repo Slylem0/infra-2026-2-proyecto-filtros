@@ -2,94 +2,95 @@
 
 ## Filtros implementados
 
-El motor procesa PPM y PGM binarios sin una biblioteca de procesamiento de imagenes. La
+El motor procesa PPM y PGM binarios sin una biblioteca de procesamiento de imágenes. La
 cadena del servicio es `gris,gaussiano,sobel,otsu`: recibe una imagen de color y entrega una
-imagen binaria en escala de grises. La ecualizacion tambien esta implementada como funcion
+imagen binaria en escala de grises. La ecualización también esta implementada como función
 separada; no se aplica implicitamente antes de Otsu en esa cadena.
 
-En los filtros de vecindad se repite el pixel mas cercano cuando una coordenada sale de la
-imagen. Las sumas ponderadas se acumulan en `double` y se redondean al final al entero mas
-cercano, con empate hacia arriba y saturacion entre 0 y 255.
+En los filtros de vecindad se repite el píxel más cercano cuando una coordenada sale de la
+imagen. Las sumas ponderadas se acumulan en `double` y se redondean al final al entero más
+cercano, con empate hacia arriba y saturación entre 0 y 255.
 
 ### Gaussiano
 
-El gaussiano separable aplica el nucleo $[1,4,6,4,1]/16$ primero en horizontal y despues en
+El gaussiano separable aplica el núcleo $[1,4,6,4,1]/16$ primero en horizontal y después en
 vertical. La imagen intermedia se conserva en `double`, sin redondeo entre pasadas. Funciona
-con uno o tres canales. Tambien se implemento la forma directa de 5 x 5 para comparar ambas
-con un hilo: requiere 25 productos por pixel frente a 10 de las dos pasadas separables. Las
-mediciones de ambas aparecen mas abajo.
+con uno o tres canales. También se implementó la forma directa de 5 x 5 para comparar ambas
+con un hilo: requiere 25 productos por píxel frente a 10 de las dos pasadas separables. Las
+mediciones de ambas aparecen más abajo.
 
 ### Sobel
 
 Sobel recibe un canal y calcula los gradientes horizontal y vertical a partir de la misma
-vecindad de 3 x 3, leida una vez por pixel. La salida es la magnitud
+vecindad de 3 x 3, leida una vez por píxel. La salida es la magnitud
 $\sqrt{g_x^2+g_y^2}$, redondeada y limitada a 255. Sus versiones secuencial y paralela
-aplican la misma convencion de bordes.
+aplican la misma convención de bordes.
 
-### Histograma, ecualizacion y Otsu
+### Histograma, ecualización y Otsu
 
-El histograma cuenta los pixeles de cada uno de los 256 niveles en contadores enteros. La
-ecualizacion calcula el acumulado y transforma cada intensidad $v$ redondeando el resultado
+El histograma cuenta los píxeles de cada uno de los 256 niveles en contadores enteros. La
+ecualización calcula el acumulado y transforma cada intensidad $v$ redondeando el resultado
 de $255(c(v)-c_{min})/(N-c_{min})$. Si la imagen es uniforme, el denominador es cero y la
-implementacion conserva la imagen de entrada.
+implementación conserva la imagen de entrada.
 
 Otsu utiliza el histograma de su propia entrada para buscar el umbral que maximiza la
 varianza entre clases. Recorre los umbrales de 0 a 254, omite las particiones con una clase
-vacia y conserva el primer umbral cuando hay empate. Los pixeles menores o iguales al umbral
-se convierten en 0 y los demas en 255. Si no existe una particion valida, se usa el umbral 0.
+vacía y conserva el primer umbral cuando hay empate. Los píxeles menores o iguales al umbral
+se convierten en 0 y los demás en 255. Si no existe una partición válida, se usa el umbral 0.
 
-## Paralelizacion con OpenMP
+## Paralelización con OpenMP
 
 Gaussiano y Sobel reparten las filas mediante `parallel for schedule(static)`. Cada hilo
 escribe posiciones independientes y procesa bandas de filas; como la imagen se almacena por
-filas, el recorrido interior por columnas accede a datos contiguos. La planificacion estatica
+filas, el recorrido interior por columnas accede a datos contiguos. La planificación estática
 es apropiada para este reparto porque cada fila realiza un trabajo similar. En Gaussiano la
 primera pasada termina antes de comenzar la segunda, que necesita la imagen intermedia.
 
 Para el histograma, cada hilo acumula en sus propios 256 contadores y al final se suman los
-resultados enteros. La variante compartida actualiza un unico histograma usando `atomic` y se
+resultados enteros. La variante compartida actualiza un único histograma usando `atomic` y se
 conserva para comparar tiempos. En la variante privada cada arreglo esta alineado a 64 bytes:
-esto evita que histogramas vecinos compartan una linea de cache de 64 bytes, aunque el efecto
-concreto depende del hardware. Compartir una linea entre hilos que escriben datos distintos
-puede causar *false sharing* y transferencias de coherencia innecesarias; no se midio ese
+esto evita que histogramas vecinos compartan una línea de cache de 64 bytes, aunque el efecto
+concreto depende del hardware. Compartir una línea entre hilos que escriben datos distintos
+puede causar *false sharing* y transferencias de coherencia innecesarias; no se midió ese
 efecto por separado en este equipo.
 
-La transformacion de ecualizacion y la binarizacion de Otsu reparten los pixeles contiguos
-con `schedule(static)`. El barrido de 255 umbrales permanece secuencial. Segun Amdahl, si
-$f$ es la fraccion secuencial, la aceleracion ideal esta limitada por
-$S(p) \leq 1/(f+(1-f)/p)$. El barrido no se cronometro por separado: queda pendiente medir
-su tiempo para estimar su fraccion del total; no se puede deducir de la tabla general que toda
+La transformación de ecualización y la binarización de Otsu reparten los píxeles contiguos
+con `schedule(static)`. El barrido de 255 umbrales permanece secuencial. Según Amdahl, si
+$f$ es la fracción secuencial, la aceleración ideal esta limitada por
+$S(p) \leq 1/(f+(1-f)/p)$. El barrido no se cronometró por separado: queda pendiente medir
+su tiempo para estimar su fracción del total; no se puede deducir de la tabla general que toda
 la parte no acelerada corresponda a ese barrido.
 
-## Pruebas de correccion
+## Pruebas de corrección
 
 El repositorio incluye `motor/tests/pruebas.sh`, las pruebas de Gaussiano y Otsu y el
-comparador byte a byte. Las pruebas contrastan imagenes pequeñas con resultados esperados,
+comparador byte a byte. Las pruebas contrastan imágenes pequeñas con resultados esperados,
 verifican los 256 contadores de los histogramas y comparan los tres filtros y la cadena
-completa en sus versiones secuencial y paralela con 1 y 8 hilos. Tambien cubren imagenes
-uniformes, empates de Otsu y rechazo de imagenes de color cuando se exige un canal.
+completa en sus versiones secuencial y paralela con 1 y 8 hilos. También cubren imágenes
+uniformes, empates de Otsu y rechazo de imágenes de color cuando se exige un canal.
 
-Las pruebas locales pasaron tras la optimizacion, y la compilacion con `-Wall -Wextra -Werror`
-no mostro avisos. Para reproducirlas en Linux se ejecuta `make -C motor pruebas`; el script
-fija 1 y 8 hilos en las comparaciones de los filtros nuevos. El resultado del CI en GitHub
-queda pendiente de comprobar en un pull request hacia `main`.
+Las pruebas locales pasaron tras la optimización, y la compilación con `-Wall -Wextra -Werror`
+no mostró avisos. Para reproducirlas en Linux se ejecuta `make -C motor pruebas`; el script
+fija 1 y 8 hilos en las comparaciones de los filtros nuevos. El CI de GitHub compila el motor
+con `-Werror` y corre estas mismas pruebas con 1 y 8 hilos en cada pull request hacia `main`;
+pasó en el PR de estos filtros.
 
-## Medicion del rendimiento
+## Medición del rendimiento
 
-Las mediciones iniciales se realizaron antes de la optimizacion de localidad, el 2 de diciembre
+Las mediciones iniciales se realizaron antes de la optimización de localidad, el 2 de diciembre
 de 2026 en Windows con un AMD Ryzen 5 5600G,
-6 nucleos fisicos y 12 hilos logicos, 16.423.522.304 bytes de memoria RAM (aproximadamente
-15,30 GiB) y g++ 13.2.0 (MSYS2 UCRT64). Se compilo con C++17, `-O2`, `-Wall`,
+6 núcleos físicos y 12 hilos lógicos, 16.423.522.304 bytes de memoria RAM (aproximadamente
+15,30 GiB) y g++ 13.2.0 (MSYS2 UCRT64). Se compiló con C++17, `-O2`, `-Wall`,
 `-Wextra`, `-Werror` y `-fopenmp`.
 
-Se genero una imagen PPM de 4096 x 4096 con el generador del repositorio. Para medir los
-filtros por separado se preparo una imagen en grises antes de iniciar el cronometro; para la
-cadena completa se uso la imagen PPM original. Se midio el tiempo de pared de cada llamada,
-sin lectura ni escritura de archivos. Para cada configuracion se realizaron cinco repeticiones,
-se descarto la primera y se tomo la mediana de las cuatro restantes. Se fijo
+Se generó una imagen PPM de 4096 x 4096 con el generador del repositorio. Para medir los
+filtros por separado se preparó una imagen en grises antes de iniciar el cronometró; para la
+cadena completa se usó la imagen PPM original. Se midió el tiempo de pared de cada llamada,
+sin lectura ni escritura de archivos. Para cada configuración se realizaron cinco repeticiones,
+se descartó la primera y se tomó la mediana de las cuatro restantes. Se fijó
 `OMP_NUM_THREADS` en 1, 2, 4 y 8, con `OMP_DYNAMIC=FALSE`.
 
-Las metricas se calculan como $S(p)=T(1)/T(p)$ y $E(p)=S(p)/p$. Los tiempos estan en
+Las métricas se calculan como $S(p)=T(1)/T(p)$ y $E(p)=S(p)/p$. Los tiempos estan en
 milisegundos y los datos de las cinco repeticiones se encuentran en
 [`mediciones/motor.csv`](../mediciones/motor.csv).
 
@@ -112,7 +113,7 @@ milisegundos y los datos de las cinco repeticiones se encuentran en
 | Cadena | 4 | 120,50 | 2,884 | 0,721 |
 | Cadena | 8 | 101,00 | 3,441 | 0,430 |
 
-La grafica presenta las curvas en este orden y color: **azul:** Gaussiano,
+La gráfica presenta las curvas en este orden y color: **azul:** Gaussiano,
 **naranja:** Sobel, **verde:** Otsu, **rojo:** cadena y **gris:** ideal.
 
 ```mermaid
@@ -128,14 +129,14 @@ xychart-beta
     line [1, 2, 4, 8]
 ```
 
-Sobel obtuvo un speedup superior al numero de hilos con 2 y 4 hilos en esta corrida.
-El dato se conserva tal como se midio; no se establecio su causa. Las mediciones de Otsu
+Sobel obtuvo un speedup superior al número de hilos con 2 y 4 hilos en esta corrida.
+El dato se conserva tal como se midió; no se estableció su causa. Las mediciones de Otsu
 son cortas y muestran incrementos cercanos a un milisegundo en este entorno, por lo que
-su precision es limitada. Se usaron 8 hilos logicos sobre una maquina con 6 nucleos fisicos.
+su precisión es limitada. Se usaron 8 hilos lógicos sobre una máquina con 6 núcleos físicos.
 
 ## Comparaciones del gaussiano y el histograma
 
-En la misma maquina y sobre la misma imagen en grises, la mediana con un hilo fue de
+En la misma máquina y sobre la misma imagen en grises, la mediana con un hilo fue de
 192 ms para Gaussiano separable y 568 ms para la forma directa de 5x5. En la tabla siguiente
 se compara el tiempo de los histogramas privado y compartido con `atomic`:
 
@@ -151,48 +152,48 @@ El tiempo compartido fue mayor en las cuatro configuraciones de esta corrida; lo
 por si solos no identifican la causa. Las pruebas locales verificaron los 256 contadores de
 ambas variantes y la igualdad de los filtros y la cadena con 1 y 8 hilos.
 
-## Perfilado y optimizacion de localidad
+## Perfilado y optimización de localidad
 
-Se eligio Otsu porque obtuvo la menor eficiencia de los tres filtros a 8 hilos en la tabla
-inicial: 0,354. Antes, la funcion de binarizacion copiaba todos los pixeles de la entrada a
-la salida y despues los sobrescribia. Se reemplazo esa copia por la reserva e inicializacion
-de la salida, que luego se llena con los valores binarios. Asi se elimina una lectura completa
+Se eligió Otsu porque obtuvo la menor eficiencia de los tres filtros a 8 hilos en la tabla
+inicial: 0,354. Antes, la función de binarización copiaba todos los píxeles de la entrada a
+la salida y después los sobrescribía. Se reemplazó esa copia por la reserva e inicialización
+de la salida, que luego se llena con los valores binarios. Así se elimina una lectura completa
 de la imagen de entrada durante la copia, aunque la reserva sigue inicializando la salida y
-no se ha medido directamente el trafico de cache. Los histogramas privados ya estaban
-alineados a 64 bytes antes de esta comparacion.
+no se ha medido directamente el tráfico de cache. Los histogramas privados ya estaban
+alineados a 64 bytes antes de esta comparación.
 
-Se uso la misma imagen en grises de 4096 x 4096, la misma maquina y compilador, y el mismo
-arnes. Cada mediana descarta la primera de cinco repeticiones. La version anterior corresponde
+Se usó la misma imagen en grises de 4096 x 4096, la misma máquina y compilador, y el mismo
+arnés. Cada mediana descarta la primera de cinco repeticiones. La versión anterior corresponde
 al commit `18d0c28`; los datos originales estan en
 [`localidad-antes.csv`](../mediciones/localidad-antes.csv) y
 [`localidad-despues.csv`](../mediciones/localidad-despues.csv).
 
-| Hilos | Antes (ms) | Despues (ms) |
+| Hilos | Antes (ms) | Después (ms) |
 |---:|---:|---:|
 | 1 | 22,00 | 18,50 |
 | 2 | 10,50 | 10,50 |
 | 4 | 6,50 | 7,50 |
 | 8 | 6,00 | 6,00 |
 
-Con 8 hilos no se observo mejora en la mediana. Con 4 hilos el tiempo fue mayor, y con un
-hilo fue menor; una sola serie y la resolucion del reloj no permiten concluir que esas
+Con 8 hilos no se observó mejora en la mediana. Con 4 hilos el tiempo fue mayor, y con un
+hilo fue menor; una sola serie y la resolución del reloj no permiten concluir que esas
 diferencias sean reproducibles ni atribuirlas a la cache. Las pruebas de los filtros y de la
 cadena siguieron pasando byte a byte con 1 y 8 hilos.
 
-Se ejecuto `/usr/bin/time -v` de MSYS2 sobre 50 llamadas al mismo arnes con 8 hilos. El tiempo
-total de pared fue 0,42 s antes y 0,41 s despues, incluyendo el arranque y la lectura inicial
+Se ejecutó `/usr/bin/time -v` de MSYS2 sobre 50 llamadas al mismo arnés con 8 hilos. El tiempo
+total de pared fue 0,42 s antes y 0,41 s después, incluyendo el arranque y la lectura inicial
 de la imagen. Las salidas completas estan en
 [`perfilado-antes.md`](../mediciones/perfilado-antes.md) y
 [`perfilado-despues.md`](../mediciones/perfilado-despues.md). Esos tiempos tampoco prueban
 una mejora reproducible. El RSS informado (13.228 KiB en ambos casos) no es fiable para el
-proceso nativo en este entorno: es menor que los 16 MiB de pixeles de entrada por si solos.
-Esta herramienta no midio fallos de cache; para explicar el comportamiento de localidad
-queda pendiente un perfilado valido con contadores de cache en Linux.
+proceso nativo en este entorno: es menor que los 16 MiB de píxeles de entrada por si solos.
+Esta herramienta no midió fallos de cache; para explicar el comportamiento de localidad
+queda pendiente un perfilado válido con contadores de cache en Linux.
 
 Para reproducir las mediciones se ejecutan `bench/medir.sh` y
 `bench/medir_comparaciones.sh` desde `motor/` con la ruta a la imagen generada. El bloque
 Mermaid se puede regenerar con `python motor/bench/graficar.py mediciones/motor.csv` desde
-la raiz. `bench/medir_localidad.sh` registra las mediciones y el perfil de cada version;
-la etapa anterior se ejecuta con el commit indicado y la posterior con la optimizacion.
-Quedan pendientes la estimacion de la fraccion del barrido de Otsu y el perfilado con
+la raíz. `bench/medir_localidad.sh` registra las mediciones y el perfil de cada versión;
+la etapa anterior se ejecuta con el commit indicado y la posterior con la optimización.
+Quedan pendientes la estimación de la fracción del barrido de Otsu y el perfilado con
 contadores de cache en Linux; los valores actuales de Windows se conservan identificados.

@@ -1,4 +1,4 @@
-	Command being timed: "env OMP_DYNAMIC=FALSE OMP_NUM_THREADS=8 ./arnes otsu /c/Users/kevin/Documents/Codex/2026-11-29/https-github-com-slylem0-infra-2026/work/medicion-gris.pgm 50"
+	Command being timed: "env OMP_DYNAMIC=FALSE OMP_NUM_THREADS=8 ./arnes otsu medicion-gris.pgm 50"
 	User time (seconds): 0.00
 	System time (seconds): 0.00
 	Percent of CPU this job got: 0%
