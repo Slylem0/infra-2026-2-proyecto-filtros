@@ -5,3 +5,10 @@ mediciones
 deploy/nube
 despachador
 trabajador
+motor/motor
+motor/comparar
+motor/generar
+motor/arnes
+motor/prueba-gaussiano
+motor/prueba-otsu
+*.o
