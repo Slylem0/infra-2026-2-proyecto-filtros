@@ -63,9 +63,9 @@ for filtro in gris caja; do
         ./comparar "$trabajo/$filtro-par" "$trabajo/$filtro-sec"
 done
 
-echo "Gaussiano y Otsu paralelo contra secuencial:"
+echo "Filtros paralelos contra secuenciales:"
 revisar "preparar imagen en grises" ./motor gris "$trabajo/grande.ppm" "$trabajo/grande.pgm" --secuencial
-for filtro in gaussiano otsu; do
+for filtro in gaussiano sobel otsu; do
     if ! ./motor "$filtro" "$trabajo/grande.pgm" "$trabajo/$filtro-sec.pgm" --secuencial; then
         echo "  FALLA $filtro secuencial"
         fallos=$((fallos + 1))
@@ -80,6 +80,22 @@ for filtro in gaussiano otsu; do
         fi
     done
 done
+
+echo "Cadena completa paralela contra secuencial:"
+cadena="gris,gaussiano,sobel,otsu"
+if ./motor "$cadena" "$trabajo/grande.ppm" "$trabajo/cadena-sec.pgm" --secuencial; then
+    for hilos in 1 8; do
+        if env OMP_DYNAMIC=FALSE OMP_NUM_THREADS="$hilos" ./motor "$cadena" "$trabajo/grande.ppm" "$trabajo/cadena-par.pgm"; then
+            revisar "cadena identica con $hilos hilos" ./comparar "$trabajo/cadena-par.pgm" "$trabajo/cadena-sec.pgm"
+        else
+            echo "  FALLA cadena con $hilos hilos"
+            fallos=$((fallos + 1))
+        fi
+    done
+else
+    echo "  FALLA cadena secuencial"
+    fallos=$((fallos + 1))
+fi
 
 echo "Filtro desconocido:"
 # El motor sale con código 1 al rechazar la cadena, así que su salida se
