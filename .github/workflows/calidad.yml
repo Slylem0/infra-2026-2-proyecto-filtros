@@ -1,0 +1,46 @@
+name: Calidad
+
+"on":
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sonar:
+    runs-on: ubuntu-latest
+    # Un PR desde un fork no recibe secretos: el análisis se salta en vez de
+    # fallar por un token vacío.
+    if: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+    env:
+      BUILD_WRAPPER_OUT_DIR: build-wrapper
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Historia completa: Sonar la usa para atribuir los hallazgos
+          # nuevos al código nuevo.
+          fetch-depth: 0
+
+      - name: Instalar build-wrapper
+        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+
+      # El analizador de C++ necesita saber cómo se compila cada archivo:
+      # build-wrapper observa el make y deja compile_commands.json.
+      - name: Compilar el motor bajo build-wrapper
+        run: build-wrapper-linux-x86-64 --out-dir "$BUILD_WRAPPER_OUT_DIR" make -C motor clean all
+
+      - name: Análisis de SonarQube Cloud
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.cfamily.compile-commands=${{ env.BUILD_WRAPPER_OUT_DIR }}/compile_commands.json
