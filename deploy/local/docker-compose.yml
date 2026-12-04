@@ -15,6 +15,15 @@ services:
     volumes:
       - lote:/datos
       - ../../mediciones:/mediciones
+    # Corre como root a propósito: prepara el volumen y la tabla de
+    # mediciones para el uid 10001 de los otros servicios. Solo conserva las
+    # capacidades que eso exige: CHOWN (cambiar el dueño), FOWNER (chmod de un
+    # archivo ajeno) y DAC_OVERRIDE (escribir en directorios de otro uid).
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
 
   trabajador:
     build:
