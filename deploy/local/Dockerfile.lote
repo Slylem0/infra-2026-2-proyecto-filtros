@@ -13,6 +13,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=generador /src/motor/generar /usr/local/bin/generar
 COPY deploy/local/generar-lote.sh /usr/local/bin/generar-lote.sh
-# Corre como root a propósito: prepara el volumen y los permisos para que el
-# despachador y el trabajador, que no son root, puedan escribir en él.
+# La imagen arranca sin privilegios, con el mismo uid que el trabajador y el
+# despachador. El único paso que necesita root (dejar /datos y la tabla de
+# mediciones escribibles para ese uid) se pide de forma explícita en
+# docker-compose.yml: `user: "0:0"` con solo las capacidades necesarias.
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin lote \
+    && mkdir /datos && chown 10001:10001 /datos
+USER 10001:10001
 ENTRYPOINT ["sh", "/usr/local/bin/generar-lote.sh"]
