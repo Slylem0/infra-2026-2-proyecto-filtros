@@ -58,6 +58,8 @@ class Manejador(BaseHTTPRequestHandler):
         self.send_response(codigo)
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(cuerpo)))
+        # El navegador no debe reinterpretar la respuesta como HTML.
+        self.send_header("X-Content-Type-Options", "nosniff")
         for nombre, valor in extra:
             self.send_header(nombre, valor)
         self.end_headers()
@@ -80,14 +82,14 @@ class Manejador(BaseHTTPRequestHandler):
             else:
                 self.error(HTTPStatus.SERVICE_UNAVAILABLE, "el motor no responde")
         else:
-            self.error(HTTPStatus.NOT_FOUND, "no existe " + ruta)
+            self.error(HTTPStatus.NOT_FOUND, "no existe la ruta pedida")
 
     do_HEAD = do_GET
 
     def do_POST(self):
         partes = urlsplit(self.path)
         if partes.path != "/procesar":
-            return self.error(HTTPStatus.NOT_FOUND, "no existe " + partes.path, cerrar=True)
+            return self.error(HTTPStatus.NOT_FOUND, "no existe la ruta pedida", cerrar=True)
 
         consulta = parse_qs(partes.query)
         crudo = ",".join(consulta.get("filtros", []))
@@ -98,8 +100,8 @@ class Manejador(BaseHTTPRequestHandler):
                               cerrar=True)
         for f in filtros:
             if f not in FILTROS_CONOCIDOS:
-                return self.error(HTTPStatus.BAD_REQUEST, "filtro desconocido: " + f,
-                                  cerrar=True)
+                return self.error(HTTPStatus.BAD_REQUEST, "filtro desconocido; admitidos: "
+                                  + ", ".join(sorted(FILTROS_CONOCIDOS)), cerrar=True)
 
         largo = self.headers.get("Content-Length")
         if largo is None or not largo.isdigit():

@@ -40,12 +40,13 @@ $ curl -s -X POST --data-binary @motor/tests/datos/entrada.ppm \
 HTTP/1.1 200 OK
 Content-Type: application/octet-stream
 Content-Length: 23
+X-Content-Type-Options: nosniff
 X-Tiempo-Ms: 1.951
 X-Hilos: 2
 
 $ curl -s -X POST --data-binary @motor/tests/datos/entrada.ppm \
     "http://localhost:8000/procesar?filtros=nada"
-filtro desconocido: nada
+filtro desconocido; admitidos: caja, gaussiano, gris, otsu, sobel
 
 $ curl -si http://localhost:8000/healthz | head -1
 HTTP/1.1 200 OK
