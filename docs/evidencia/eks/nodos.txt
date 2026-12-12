@@ -1,0 +1,5 @@
+$ kubectl get nodes -o wide
+NAME                             STATUS   ROLES    AGE   VERSION               INTERNAL-IP      EXTERNAL-IP     OS-IMAGE                        KERNEL-VERSION                            CONTAINER-RUNTIME            INSTANCE-TYPE
+ip-192-168-26-18.ec2.internal    Ready    <none>   11m   v1.37.3-eks-ea69a9e   192.168.26.18    54.164.24.122   Amazon Linux 2023.12.20261209   6.18.65-133.194.amzn2023.x86_64 (amd64)   containerd://2.3.7+unknown   t3a.xlarge
+ip-192-168-40-230.ec2.internal   Ready    <none>   11m   v1.37.3-eks-ea69a9e   192.168.40.230   44.212.0.57     Amazon Linux 2023.12.20261209   6.18.65-133.194.amzn2023.x86_64 (amd64)   containerd://2.3.7+unknown   t3a.xlarge
+ip-192-168-48-252.ec2.internal   Ready    <none>   11m   v1.37.3-eks-ea69a9e   192.168.48.252   13.222.50.93    Amazon Linux 2023.12.20261209   6.18.65-133.194.amzn2023.x86_64 (amd64)   containerd://2.3.7+unknown   t3a.xlarge

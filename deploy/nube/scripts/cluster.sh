@@ -1,81 +1,132 @@
 #!/usr/bin/env bash
-# Crea, apaga o inspecciona el clúster zonal y sus recursos.
-# Uso: exportar GCP_PROJECT_ID y ejecutar ./cluster.sh up|down|status [--yes].
 set -euo pipefail
-
-accion=${1:-}
-if [[ ! $accion =~ ^(up|down|status)$ || $# -gt 2 || ( $# -eq 2 && $2 != --yes ) ]]; then
-  printf 'Uso: %s up|down|status [--yes]\n' "$0" >&2
-  exit 2
+cd "$(dirname "$0")"
+# shellcheck source-path=SCRIPTDIR
+source ./comun.sh
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export KUBECONFIG="$tmp/config"
+args=(--name "$EKS_CLUSTER" --region "$AWS_REGION")
+pila="eksctl-$EKS_CLUSTER-cluster"
+estado=$(cluster)
+if [[ $estado != null ]]; then
+    jq -e '.tags.proyecto=="filtros-curso"' <<<"$estado" >/dev/null || {
+        echo "El clúster no lleva la etiqueta proyecto=filtros-curso." >&2
+        exit 1
+    }
 fi
 
-: "${GCP_PROJECT_ID:?Define GCP_PROJECT_ID}"
-GCP_ZONE=${GCP_ZONE:-us-central1-a}
-GKE_CLUSTER=${GKE_CLUSTER:-filtros}
-proyecto=(--project="$GCP_PROJECT_ID")
-cluster=("$GKE_CLUSTER" "${proyecto[@]}" --zone="$GCP_ZONE")
-etiquetas="labels.goog-k8s-cluster-name = '$GKE_CLUSTER' AND labels.goog-k8s-cluster-location = '$GCP_ZONE'"
-
-confirmar() {
-  if [[ ${2:-} == --yes ]]; then
-    return 0
-  fi
-  local respuesta
-  printf '%s [s/N] ' "$1" >&2
-  read -r respuesta && [[ $respuesta == [sS] ]]
+# Conservar los ID de los discos raíz antes de que desaparezcan los nodos.
+# Solo incluir discos con DeleteOnTermination, nunca adjuntos manuales.
+raices=""
+registrar_raices() {
+    local instancias
+    instancias=$(aws ec2 describe-instances --filters "Name=vpc-id,Values=$vpc" \
+        "Name=tag:eks:cluster-name,Values=$EKS_CLUSTER" --output json)
+    raices=$(jq -r '[.Reservations[].Instances[] | .RootDeviceName as $nombre |
+        .BlockDeviceMappings[] | select(.DeviceName==$nombre and .Ebs.DeleteOnTermination) |
+        .Ebs.VolumeId] | unique | join(",")' <<<"$instancias")
 }
 
-buscar_cluster() {
-  gcloud container clusters list "${proyecto[@]}" \
-    --filter="name = '$GKE_CLUSTER' AND location = '$GCP_ZONE'" --format='value(name)'
-}
-
-case "$accion" in
-  up)
-    existente=$(buscar_cluster)
-    if [[ -z $existente ]]; then
-      # Cada e2-standard-4 deja ~3.4 CPU disponibles tras la carga del sistema.
-      # Solo cabe un trabajador de 2 CPU por nodo. Tres nodos alojan las tres
-      # réplicas y dejan capacidad para el despachador.
-      printf '%s\n' \
-        'Referencia de costo en us-central1: ~0.42 USD/h (3 VM, 90 GB pd-standard y 3 IPv4 externas).' \
-        'Gestión de GKE: +0.10 USD/h si el crédito mensual de gestión se agotó.' \
-        'El costo varía por zona y consumo de red, registro y telemetría.'
-      confirmar "¿Crear $GKE_CLUSTER en $GCP_ZONE?" "${2:-}" || exit 0
-      gcloud container clusters create "${cluster[@]}" --num-nodes=3 \
-        --machine-type=e2-standard-4 --disk-type=pd-standard --disk-size=30 \
-        --workload-pool="${GCP_PROJECT_ID}.svc.id.goog" --logging=SYSTEM \
-        --monitoring=SYSTEM --labels=proyecto=filtros --quiet
+discos() {
+    local datos sistema='[]'
+    datos=$(aws ec2 describe-volumes --filters "Name=tag:filtros-sesion,Values=$EKS_CLUSTER" \
+        --query 'Volumes[].{id:VolumeId,estado:State}' --output json)
+    if [[ -n $raices ]]; then
+        sistema=$(aws ec2 describe-volumes --filters "Name=volume-id,Values=$raices" \
+            --query 'Volumes[].{id:VolumeId,estado:State}' --output json)
     fi
-    gcloud container clusters get-credentials "${cluster[@]}"
+    jq -cn --argjson a "$datos" --argjson b "$sistema" '$a + $b | unique_by(.id)'
+}
+
+balanceadores() {
+    local modernos clasicos
+    modernos=$(aws elbv2 describe-load-balancers --query "LoadBalancers[?VpcId=='$vpc'].LoadBalancerArn" --output text)
+    clasicos=$(aws elb describe-load-balancers --query "LoadBalancerDescriptions[?VPCId=='$vpc'].LoadBalancerName" --output text)
+    for arn in $modernos; do
+        aws elbv2 delete-load-balancer --load-balancer-arn "$arn"
+    done
+    for nombre in $clasicos; do
+        aws elb delete-load-balancer --load-balancer-name "$nombre"
+    done
+}
+
+case ${1:-} in
+up)
+    if [[ $estado == null ]]; then
+        sed -e "s/^  name: filtros$/  name: $EKS_CLUSTER/" -e "s/^  region: us-east-1$/  region: $AWS_REGION/" \
+            cluster.yaml > "$tmp/cluster.yaml"
+        eksctl create cluster -f "$tmp/cluster.yaml" --write-kubeconfig=false
+    fi
+    aws eks wait cluster-active "${args[@]}"
+    aws eks update-kubeconfig "${args[@]}"
+    aws eks wait addon-active --cluster-name "$EKS_CLUSTER" --addon-name aws-ebs-csi-driver
+    kubectl -n kube-system rollout status deployment/ebs-csi-controller --timeout=300s
+    kubectl apply -f ../namespace.yaml
+    kubectl apply -f - <<YAML
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+  tagSpecification_1: "filtros-sesion=$EKS_CLUSTER"
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+YAML
+    kubectl get nodes
+    echo "Ejecute ./oidc.sh para dar acceso al flujo."
     ;;
-  down)
-    existente=$(buscar_cluster)
-    confirmar "¿Eliminar $GKE_CLUSTER en $GCP_ZONE y sus discos etiquetados sin uso?" "${2:-}" || exit 0
-    if [[ -n $existente ]]; then
-      gcloud container clusters delete "${cluster[@]}" --quiet
+status)
+    jq 'if . then {name,status,version} else "Clúster ausente" end' <<<"$estado"
+    discos
+    ;;
+down)
+    if [[ ${2:-} != --yes ]]; then
+        read -rp "¿Borrar $EKS_CLUSTER, su VPC dedicada y los datos? Escriba el nombre: " respuesta
+        [[ $respuesta == "$EKS_CLUSTER" ]] || exit 1
     fi
-
-    discos=$(gcloud compute disks list "${proyecto[@]}" \
-      --filter="$etiquetas AND NOT users:*" --format='value(selfLink)')
-    printf 'Discos huérfanos de %s en %s:\n%s\n' "$GKE_CLUSTER" "$GCP_ZONE" "${discos:-Ninguno}"
-    if [[ -n $discos ]]; then
-      while IFS= read -r disco; do
-        if [[ $disco =~ /zones/([^/]+)/disks/([^/]+)$ ]]; then
-          gcloud compute disks delete "${BASH_REMATCH[2]}" "${proyecto[@]}" --zone="${BASH_REMATCH[1]}" --quiet
-        elif [[ $disco =~ /regions/([^/]+)/disks/([^/]+)$ ]]; then
-          gcloud compute disks delete "${BASH_REMATCH[2]}" "${proyecto[@]}" --region="${BASH_REMATCH[1]}" --quiet
-        else
-          printf 'No se pudo identificar la ubicación del disco %s.\n' "$disco" >&2
-          exit 1
+    if [[ $estado != null ]]; then
+        vpc=$(jq -er '.resourcesVpcConfig.vpcId' <<<"$estado")
+        # No tocar una VPC externa aunque el clúster tenga el mismo nombre.
+        propia=$(aws cloudformation list-stack-resources --stack-name "$pila" \
+            --query "StackResourceSummaries[?ResourceType=='AWS::EC2::VPC'].PhysicalResourceId" --output text)
+        [[ $propia == "$vpc" ]] || { echo "VPC ajena a $pila" >&2; exit 1; }
+        registrar_raices
+        aws eks update-kubeconfig "${args[@]}"
+        if ! kubectl delete namespace filtros --ignore-not-found --timeout=300s; then
+            echo "No se pudo limpiar el namespace. Se verificará EBS tras borrar la infraestructura." >&2
         fi
-      done <<< "$discos"
+        balanceadores
+        eksctl delete cluster "${args[@]}" --wait --disable-nodegroup-eviction
+        aws eks wait cluster-deleted "${args[@]}"
+        redes=$(aws ec2 describe-vpcs --filters "Name=vpc-id,Values=$vpc" --query 'length(Vpcs)' --output json)
+        [[ $redes == 0 ]] || { echo "Queda la VPC $vpc. Revise nodos y balanceadores." >&2; exit 1; }
     fi
-    gcloud container clusters list "${proyecto[@]}"
+    for intento in {1..30}; do
+        pendientes=$(discos)
+        [[ $pendientes == '[]' ]] && break
+        libres=$(jq -r '.[]|select(.estado=="available").id' <<<"$pendientes")
+        for id in $libres; do
+            echo "Borrando EBS huérfano $id"
+            aws ec2 delete-volume --volume-id "$id"
+        done
+        echo "Esperando los discos ($intento/30)"
+        sleep 5
+    done
+    pendientes=$(discos)
+    pilas=$(aws cloudformation describe-stacks --query "Stacks[?starts_with(StackName,'eksctl-$EKS_CLUSTER-')].StackName" --output json)
+    nodos=$(aws ec2 describe-instances --filters "Name=tag:eks:cluster-name,Values=$EKS_CLUSTER" \
+        "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down" \
+        --query 'Reservations[].Instances[].InstanceId' --output json)
+    estado=$(cluster)
+    echo "Clúster: $estado · Pilas: $pilas · Nodos: $nodos · Discos: $pendientes"
+    [[ $estado == null && $pilas == '[]' && $nodos == '[]' && $pendientes == '[]' ]] || exit 1
+    echo "Apagado verificado. ECR, IAM y el presupuesto se conservan."
     ;;
-  status)
-    gcloud container clusters list "${proyecto[@]}"
-    gcloud compute instances list "${proyecto[@]}" --filter="$etiquetas AND labels.goog-gke-node:*"
-    gcloud compute disks list "${proyecto[@]}" --filter="$etiquetas"
-    ;;
+*) echo "Uso: $0 up|status|down [--yes]" >&2; exit 2 ;;
 esac

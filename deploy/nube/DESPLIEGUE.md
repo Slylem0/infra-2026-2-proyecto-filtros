@@ -1,60 +1,65 @@
-# Despliegue continuo a GKE
+# Una sesión de medición en AWS EKS
 
-El workflow `.github/workflows/desplegar.yml` es el que despliega a la nube.
-Corre en cada push a `main` y a mano (`workflow_dispatch`, con un `replicas`
-opcional para el trabajador). Aplicar los manifiestos desde la terminal no
-cuenta como despliegue automatizado.
+## Antes de encender el clúster
 
-Hay un solo despliegue a la vez (`concurrency: desplegar`) y el que está en
-curso no se cancela: cortar un rollout a la mitad deja réplicas de dos
-versiones.
+Desde la raíz del repositorio, con las [herramientas y variables](scripts/README.md)
+preparadas, compruebe la cuenta. Si se desean alertas, exporte antes
+`BUDGET_EMAIL` y `BUDGET_USD`.
 
-## Jobs
+```bash
+cd deploy/nube/scripts
+export AWS_REGION=us-east-1 EKS_CLUSTER=filtros
+aws sts get-caller-identity
+./bootstrap.sh
+./oidc.sh
+```
 
-| Job | Qué hace | Cuándo se salta |
-|---|---|---|
-| `probar` | Compila el motor con `-Wall -Wextra -Werror` y corre `make -C motor pruebas` con 1 y con 8 hilos (incluye la comparación byte a byte secuencial contra paralelo). | Nunca. Si falla, no se publica nada. |
-| `publicar` | Se autentica por Workload Identity Federation, construye `trabajador` y `despachador` (contexto en la raíz del repositorio, `-f <componente>/Dockerfile`) y los publica en Artifact Registry como `${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}/<componente>:<sha>`. Nunca `latest`. | Si falta `trabajador/Dockerfile` o `despachador/Dockerfile`: deja un aviso y termina en verde. |
-| `desplegar` | Comprueba que el clúster exista, obtiene sus credenciales, fija las dos imágenes con `kustomize edit set image`, borra el Job `despachador` anterior (su plantilla es inmutable), hace `kubectl apply -k deploy/nube/` y espera `rollout status deployment/trabajador` (300 s). Escribe en el resumen de la corrida las imágenes desplegadas y `kubectl get pods -o wide`. | Si `publicar` se saltó, o si el clúster no existe (solo se enciende para medir): deja un aviso con las imágenes publicadas y termina en verde. |
+Ejecute aparte los comandos que imprime el último script con una sesión de
+GitHub autorizada. El secreto es `AWS_ROLE_ARN` y las variables son
+`AWS_REGION` y `EKS_CLUSTER`. La confianza exige el repositorio exacto y
+`refs/heads/main`. El flujo no usa un environment de GitHub.
 
-Cada despliegue con clúster encendido vuelve a crear el Job `despachador`, es
-decir, vuelve a lanzar el lote.
+Lance **Actions → desplegar → Run workflow** en main. Compruebe que pasan
+las pruebas, se publican las imágenes y aparece el aviso de clúster ausente.
+Así la primera compilación no consume tiempo de EKS.
 
-La evidencia para el informe es el resumen de la corrida de Actions que
-desplegó: imagen con su SHA, registro del rollout y los pods con su nodo.
+## Durante la sesión
 
-## Por qué Workload Identity Federation y no una llave JSON
+```bash
+./cluster.sh up
+./oidc.sh
+aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER"
+kubectl get nodes
+kubectl get storageclass
+```
 
-- **Credenciales de vida corta.** GitHub emite un token OIDC por corrida;
-  `google-github-actions/auth` lo cambia por un token de Google que expira en
-  una hora. No existe una llave de larga vida.
-- **Restringidas al repositorio.** El proveedor solo acepta tokens cuyo
-  `repository` sea `Slylem0/infra-2026-2-proyecto-filtros`. Un fork o
-  cualquier otro repositorio no puede suplantar a la cuenta de servicio.
-- **Nada que rotar ni que filtrar.** Los dos secretos son identificadores, no
-  credenciales: sin un token de este repositorio no sirven para nada. Una
-  llave JSON, en cambio, da acceso completo a quien la lea y hay que rotarla.
+Espere a que los tres nodos estén listos y gp3 sea la clase predeterminada.
+La entrada de acceso del rol puede tardar en propagarse. El flujo edita
+solo el namespace `filtros`. Mantenga el mismo commit en main durante las
+dos series. Ejecute el flujo manual con `replicas=1` y luego con `replicas=3`.
+Alterne los escenarios hasta completar cinco corridas de cada uno, esperando
+el final de cada ejecución. No publique cambios mientras mide.
 
-## Configuración del repositorio
+```bash
+kubectl -n filtros rollout status deployment/trabajador
+kubectl -n filtros get pods,svc,jobs -o wide
+kubectl -n filtros get pvc
+kubectl -n filtros logs job/despachador -c despachador
+```
 
-**Secretos** (Settings → Secrets and variables → Actions → Secrets), con los
-valores que imprime `wif.sh`:
+Guarde la captura, el SHA y la fila CSV de cada ejecución antes de repetir.
+El resumen de Actions también conserva la salida. Confirme 64 imágenes y
+concurrencia 8. Si falla la preparación, consulte los logs con `-c lote` y
+los eventos con `kubectl -n filtros get events --sort-by=.metadata.creationTimestamp`.
 
-| Secreto | Forma |
-|---|---|
-| `WIF_PROVIDER` | `projects/<NUM>/locations/global/workloadIdentityPools/github/providers/github` |
-| `GCP_SA` | `github-deployer@<PROJECT_ID>.iam.gserviceaccount.com` |
+## Al terminar, incluso si falla la medición
 
-**Variables** (pestaña Variables). Solo `GCP_PROJECT_ID` es obligatoria; las
-demás tienen el valor por defecto indicado.
+```bash
+./cluster.sh down
+./cluster.sh status
+```
 
-| Variable | Por defecto |
-|---|---|
-| `GCP_PROJECT_ID` | (obligatoria) |
-| `GCP_REGION` | `us-central1` |
-| `GCP_ZONE` | `us-central1-a` |
-| `GKE_CLUSTER` | `filtros` |
-| `AR_REPO` | `filtros` |
-
-Si hay Dockerfiles pero falta un secreto o `GCP_PROJECT_ID`, `publicar` falla
-con un error que dice cuál falta.
+Guarde la salida y compruebe en EC2 que no quedan instancias, discos ni
+balanceadores de la sesión. Eliminar solo el Deployment deja el clúster
+facturando. Revise Billing por servicio y región cuando se refleje el consumo
+y guarde la captura con los datos personales ocultos.

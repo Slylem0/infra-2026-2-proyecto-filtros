@@ -1,0 +1,23 @@
+# Corrida 5 con 3 réplicas
+$ kubectl -n filtros get pods,svc,jobs -o wide
+NAME                              READY   STATUS      RESTARTS   AGE     IP               NODE                             NOMINATED NODE   READINESS GATES
+pod/despachador-cf4d9             0/1     Completed   0          16s     192.168.38.8     ip-192-168-40-230.ec2.internal   <none>           <none>
+pod/trabajador-55f868ddc8-5lv9h   1/1     Running     0          5m55s   192.168.44.101   ip-192-168-40-230.ec2.internal   <none>           <none>
+pod/trabajador-55f868ddc8-hj8bd   1/1     Running     0          24s     192.168.20.234   ip-192-168-26-18.ec2.internal    <none>           <none>
+pod/trabajador-55f868ddc8-wlxts   1/1     Running     0          24s     192.168.54.137   ip-192-168-48-252.ec2.internal   <none>           <none>
+
+NAME                 TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)    AGE     SELECTOR
+service/trabajador   ClusterIP   10.100.28.59   <none>        8000/TCP   5m56s   app.kubernetes.io/component=trabajador,app.kubernetes.io/name=trabajador
+
+NAME                    STATUS     COMPLETIONS   DURATION   AGE   CONTAINERS    IMAGES                                                                                              SELECTOR
+job.batch/despachador   Complete   1/1           14s        17s   despachador   <cuenta>.dkr.ecr.us-east-1.amazonaws.com/despachador:ead7c86169fa3937e13912c31bd1771a17c2569e   batch.kubernetes.io/controller-uid=20536b39-b2e7-40f4-a53f-978ea4cfca30
+
+$ kubectl -n filtros get pvc
+NAME    STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+datos   Bound    pvc-2ba0bfca-417d-439d-a57a-c0376f8a9d3f   1Gi        RWO            gp3            <unset>                 6m13s
+
+$ kubectl -n filtros logs job/despachador -c despachador
+despachador: 64 imágenes, filtros gris,gaussiano,sobel,otsu, concurrencia 8, destino http://trabajador:8000
+entorno,trabajadores,concurrencia,imagenes,segundos
+eks,3,8,64,2.616
+despachador: 24.46 imágenes por segundo

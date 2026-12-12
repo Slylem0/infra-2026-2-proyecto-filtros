@@ -1,45 +1,46 @@
 #!/usr/bin/env bash
-# Habilita APIs, crea el registro Docker y configura alertas de presupuesto.
-# Uso: exportar GCP_PROJECT_ID y, para las alertas, BILLING_ACCOUNT. Ejecutar ./bootstrap.sh.
 set -euo pipefail
+cd "$(dirname "$0")"
+# shellcheck source-path=SCRIPTDIR
+source ./comun.sh
 
-: "${GCP_PROJECT_ID:?Define GCP_PROJECT_ID}"
-GCP_REGION=${GCP_REGION:-us-central1}
-AR_REPO=${AR_REPO:-filtros}
-PRESUPUESTO_USD=${PRESUPUESTO_USD:-150}
+for repo in trabajador despachador; do
+    echo "Preparando ECR: $repo"
+    actual=$(existe RepositoryNotFoundException ecr describe-repositories --repository-names "$repo")
+    if [[ $actual == null ]]; then
+        aws ecr create-repository --repository-name "$repo" --image-tag-mutability IMMUTABLE
+    else
+        aws ecr put-image-tag-mutability --repository-name "$repo" --image-tag-mutability IMMUTABLE
+    fi
+    aws ecr put-lifecycle-policy --repository-name "$repo" --lifecycle-policy-text '{
+      "rules":[{"rulePriority":1,"selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},
+                "action":{"type":"expire"}}]}'
+done
 
-gcloud services enable container.googleapis.com artifactregistry.googleapis.com \
-  iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com \
-  billingbudgets.googleapis.com compute.googleapis.com --project="$GCP_PROJECT_ID"
-
-repositorio=$(gcloud artifacts repositories list --project="$GCP_PROJECT_ID" \
-  --location="$GCP_REGION" --filter="name ~ '/repositories/${AR_REPO}$'" --format='value(format)')
-if [[ -z $repositorio ]]; then
-  gcloud artifacts repositories create "$AR_REPO" --project="$GCP_PROJECT_ID" \
-    --location="$GCP_REGION" --repository-format=docker
-elif [[ $repositorio != DOCKER ]]; then
-  printf 'El repositorio %s existe con un formato distinto de Docker.\n' "$AR_REPO" >&2
-  exit 1
+if [[ -z ${BUDGET_EMAIL:-} ]]; then
+    echo "Sin BUDGET_EMAIL, se omite AWS Budgets."
+    exit 0
 fi
-
-if [[ -z ${BILLING_ACCOUNT:-} ]]; then
-  printf 'Aviso: BILLING_ACCOUNT sin definir. Se omite el presupuesto.\n' >&2
-  exit 0
+: "${BUDGET_USD:?Indique el límite mensual en USD}"
+nombre=${BUDGET_NAME:-filtros-mensual}
+presupuesto=$(jq -n --arg n "$nombre" --arg usd "$BUDGET_USD" '{
+  BudgetName:$n,BudgetLimit:{Amount:$usd,Unit:"USD"},TimeUnit:"MONTHLY",BudgetType:"COST"}')
+alertas=$(jq -n --arg email "$BUDGET_EMAIL" '[80,100] | map({
+  Notification:{NotificationType:"ACTUAL",ComparisonOperator:"GREATER_THAN",Threshold:.,ThresholdType:"PERCENTAGE"},
+  Subscribers:[{SubscriptionType:"EMAIL",Address:$email}]})')
+actual=$(existe NotFoundException budgets describe-budget --account-id "$cuenta" --budget-name "$nombre")
+if [[ $actual == null ]]; then
+    aws budgets create-budget --account-id "$cuenta" --budget "$presupuesto" --notifications-with-subscribers "$alertas"
+else
+    aws budgets update-budget --account-id "$cuenta" --new-budget "$presupuesto"
+    for umbral in 80 100; do
+        aviso=$(jq -c --argjson t "$umbral" '.[]|select(.Notification.Threshold==$t).Notification' <<<"$alertas")
+        destinatarios=$(aws budgets describe-subscribers-for-notification --account-id "$cuenta" \
+            --budget-name "$nombre" --notification "$aviso" --output json)
+        if ! jq -e --arg e "$BUDGET_EMAIL" 'any(.Subscribers[]; .Address==$e)' <<<"$destinatarios" >/dev/null; then
+            echo "Revise los destinatarios de $nombre ($umbral %). No se sustituyen automáticamente." >&2
+            exit 1
+        fi
+    done
 fi
-
-numero_proyecto=$(gcloud projects describe "$GCP_PROJECT_ID" --format='value(projectNumber)')
-[[ $numero_proyecto =~ ^[0-9]+$ ]] || { printf 'Número de proyecto inválido.\n' >&2; exit 1; }
-nombre_presupuesto="filtros-${GCP_PROJECT_ID}"
-filtro_proyecto="projects/${numero_proyecto}"
-presupuesto=$(gcloud billing budgets list --project="$GCP_PROJECT_ID" \
-  --billing-account="$BILLING_ACCOUNT" --flatten=budgetFilter.projects \
-  --filter="displayName = '$nombre_presupuesto' AND budgetFilter.projects = '$filtro_proyecto'" \
-  --format='value(name)')
-if [[ -z $presupuesto ]]; then
-  gcloud billing budgets create --project="$GCP_PROJECT_ID" \
-    --billing-account="$BILLING_ACCOUNT" --display-name="$nombre_presupuesto" \
-    --filter-projects="$filtro_proyecto" --budget-amount="${PRESUPUESTO_USD}USD" \
-    --start-date="$(date -u +%F)" --credit-types-treatment=exclude-all-credits \
-    --threshold-rule=percent=0.25 --threshold-rule=percent=0.50 \
-    --threshold-rule=percent=0.75 --threshold-rule=percent=0.90
-fi
+echo "Presupuesto mensual $nombre con avisos al 80 % y al 100 %."

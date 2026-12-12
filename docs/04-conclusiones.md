@@ -72,3 +72,58 @@ reparto ideal. No se midió cuánto aporta cada causa.
   en `main` desde que se escribió el servidor hasta el primer análisis.
 - Generar la cobertura de las pruebas y subirla a SonarQube, para que el
   *quality gate* mida algo en vez de fallar siempre.
+
+## El servicio en AWS EKS
+
+### Lectura de las cifras
+
+Con el mismo lote, la misma cadena, concurrencia 8 y 2 hilos por réplica, la
+mediana de cuatro corridas fue de 5,292 s con una réplica y de 2,038 s con
+tres: 12,1 y 31,4 imágenes por segundo
+([`servicio.csv`](../mediciones/servicio.csv),
+[`03-despliegue.md`](03-despliegue.md#throughput)). Tres réplicas dieron 2,60
+veces el throughput de una, una eficiencia de 0,87 por réplica.
+
+Una réplica en EKS fue 2,1 veces más lenta que un trabajador local con el
+mismo límite de 2 CPU (5,292 frente a 2,490 s). En un t3a.xlarge esas 2 vCPU
+son los dos hilos de un solo núcleo físico, y cada imagen de 3 MiB cruza la
+red del VPC en vez del puente de Docker. No se midió cuánto pesa cada causa.
+
+### Más hilos por réplica o más réplicas
+
+Para este lote, repartir entre réplicas escala mejor que dar más hilos a
+cada una. En el motor, pasar la cadena de 2 a 4 y a 8 hilos llevó el speedup
+de 1,73 a 2,88 y a 3,44, con eficiencias de 0,86, 0,72 y 0,43
+([`02-motor.md`](02-motor.md)). Multiplicar las réplicas mantuvo la
+eficiencia más alta: 0,94 con cuatro trabajadores en local (3,76 veces) y
+0,87 con tres réplicas en EKS (2,60 veces). Las imágenes del lote son
+independientes, así que más réplicas no comparten memoria ni sincronizan
+entre sí, mientras que más hilos dentro de una imagen chocan con la parte
+secuencial y el ancho de banda de memoria. Las dos series no son del todo
+comparables: el motor se midió con una imagen de 4096x4096 y el servicio con
+imágenes de 1024x1024.
+
+### Qué se intentó y no funcionó
+
+- El despliegue estaba preparado para GKE con Workload Identity Federation,
+  pero nunca se cargaron los secretos y el flujo falló en cada push a `main`.
+  Se migró a EKS con OIDC de GitHub, ECR y los mismos manifiestos, que no
+  cambiaron: solo hizo falta una StorageClass gp3 con el driver EBS CSI.
+- La primera ejecución de `oidc.sh` falló al crear la entrada de acceso del
+  rol en EKS porque el rol recién creado aún no se había propagado en IAM. Se
+  agregó un reintento.
+
+### Límites encontrados
+
+- Las corridas de EKS se lanzaron desde la máquina del operador con los
+  mismos pasos del flujo, no desde Actions, porque el flujo y el rol OIDC
+  solo admiten `main` y el cambio aún no estaba integrado.
+- Cinco corridas por escenario y lotes de unos 2 s con tres réplicas: la
+  quinta corrida con tres réplicas (2,616 s) se alejó un 28 % de la mediana.
+
+### Qué haríamos distinto
+
+- Integrar la configuración de la nube antes de la semana de entrega, para
+  medir desde el flujo de Actions y no desde una máquina.
+- Repetir la corrida de una réplica con 4 hilos y 4 CPU, y en otro tipo de
+  nodo, para separar el efecto de la CPU del de la red.

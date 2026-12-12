@@ -1,5 +1,142 @@
 # Despliegue
 
+El servicio se ejecuta con Compose en local y con Kubernetes en AWS EKS.
+En ambos casos el despachador envía el mismo lote por HTTP y registra
+cuánto tarda en completarlo. Esta sección cubre el enunciado §10.2, punto 3.
+
+## Contenedores
+
+El contexto de construcción es la raíz del repositorio. Así se pueden
+compilar los programas de `motor/` sin depender de binarios del anfitrión.
+
+- El [trabajador](../trabajador/Dockerfile) compila el motor con g++, make
+  y OpenMP en una primera etapa. La segunda copia el binario y el servidor
+  e instala `libgomp1`. Usar la misma base de Python y Debian en ambas
+  etapas mantiene compatibles las bibliotecas y deja el compilador fuera
+  de la imagen que se replica.
+- El [despachador](../despachador/Dockerfile) solo necesita el intérprete y
+  la biblioteca estándar. Basta una etapa. Ambos servicios usan el UID y
+  grupo 10001 sin privilegios. Python escribe los registros sin búfer y
+  evita los archivos de bytecode para poder trabajar con la raíz de solo lectura.
+- La [imagen del lote](../deploy/local/Dockerfile.lote) también separa la
+  compilación de la ejecución. El [script](../deploy/local/generar-lote.sh)
+  genera un PPM determinista y lo copia hasta completar 64 imágenes de
+  1024 × 1024. Reutiliza la entrada y limpia la salida entre corridas.
+  Este trabajo queda fuera del tiempo que mide el despachador.
+
+El [Compose comentado](../deploy/local/docker-compose.yml) monta el volumen
+del lote en `/datos` y el directorio de mediciones en `/mediciones` para que
+el CSV sobreviva a los contenedores. Solo `lote-init` se ejecuta como root
+para preparar los permisos, con las capacidades CHOWN, FOWNER y DAC_OVERRIDE.
+El despachador espera a que termine y a que el trabajador responda en
+`/readyz`. El puerto 8000 queda en la red interna para que las réplicas no
+compitan por un puerto del anfitrión. Los dos servicios escriben temporales
+en `/tmp`, sin capacidades adicionales.
+
+## Despliegue en AWS con EKS
+
+Los [manifiestos](../deploy/nube/README.md) agrupan el servicio en el
+namespace `filtros`. El ConfigMap fija dos hilos OpenMP, concurrencia 8
+y la cadena `gris,gaussiano,sobel,otsu`. El Deployment mantiene los
+trabajadores y reemplaza una réplica por vez sin pedir espacio para otra.
+El Service ClusterIP da una dirección estable, `http://trabajador:8000`,
+y reparte conexiones entre los pods listos. Todo el tráfico queda dentro
+del clúster, sin pagar un balanceador externo.
+
+| Contenedor | CPU solicitada / límite | Memoria solicitada / límite |
+|---|---|---|
+| Trabajador | 2 / 2 | 512 MiB / 512 MiB |
+| Despachador | 500m / 1 | 256 MiB / 256 MiB |
+
+El trabajador pide tanta CPU como hilos usa el motor. Un límite menor haría
+que los hilos agotaran antes la cuota. Con los mismos límites de Compose,
+las ocho solicitudes concurrentes comparten 2 CPU con un trabajador y hasta
+8 con cuatro. Eso ayuda a interpretar la diferencia local de throughput.
+Los 512 MiB dejan margen para las imágenes en vuelo, los buffers del motor y
+Python. El despachador pasa buena parte del tiempo esperando la red. Puede
+usar una CPU en ráfagas y conserva en vuelo unos 32 MiB de datos de imagen
+antes de contar el intérprete. Son estimaciones de capacidad, no mediciones
+del consumo de memoria.
+
+En us-east-1, EBS CSI aprovisiona un disco gp3 cuando se programa el primer
+consumidor del PVC `datos`. El lote ocupa unos 192 MiB de entrada y 64 MiB
+de salida. El volumen de 1 GiB con acceso ReadWriteOnce basta porque solo
+el pod del Job necesita los archivos. Su contenedor de inicio prepara el
+lote y el despachador escribe los resultados y el CSV. El Job termina al
+procesar el lote, admite dos reintentos y tiene un plazo de 1800 segundos.
+
+## Automatización con GitHub Actions
+
+En los PR a main y los cambios integrados, [CI](../.github/workflows/ci.yml)
+compila con avisos como errores y prueba el motor con 1 y 8 hilos.
+[Calidad](../.github/workflows/calidad.yml) registra la compilación de C++
+y ejecuta SonarQube. Omite los PR de forks que no reciben el secreto.
+
+[Desplegar](../.github/workflows/desplegar.yml) corre al actualizar main o
+manualmente en esa rama. Repite las pruebas antes de pedir credenciales.
+Con OIDC, AWS comprueba el repositorio y la rama y entrega credenciales
+temporales. Así no hay que guardar ni rotar llaves permanentes en GitHub.
+Solo el job de despliegue puede solicitar el token.
+
+El flujo publica en ECR las imágenes que faltan para el SHA. Si el clúster
+está apagado deja un aviso. Si existe, Kustomize fija las imágenes y las
+réplicas. El flujo espera el rollout antes de crear el Job para que el lote
+no se reparta entre dos versiones. La [guía de la sesión](../deploy/nube/DESPLIEGUE.md)
+detalla cómo repetir la medición y borrar los recursos ese mismo día.
+
+## Throughput
+
+Se divide el tamaño del lote por la mediana del tiempo. Para cada escenario
+local se descarta la primera de cinco corridas y se toman las cuatro restantes
+de [servicio.csv](../mediciones/servicio.csv). Se usará el mismo criterio en EKS.
+
+| Entorno | Trabajadores | Imágenes | Mediana (s) | Imágenes/s |
+|---|---:|---:|---:|---:|
+| Local | 1 | 64 | 2,490 | 25,7 |
+| Local | 4 | 64 | 0,663 | 96,6 |
+| AWS EKS | 1 | 64 | 5,292 | 12,1 |
+| AWS EKS | 3 | 64 | 2,038 | 31,4 |
+
+Las corridas de EKS se hicieron el 12 de diciembre de 2026 en us-east-1, con
+tres nodos t3a.xlarge, la imagen del commit `ead7c86` y la misma
+configuración que en local: cadena `gris,gaussiano,sobel,otsu`, concurrencia 8
+y 2 hilos por trabajador. Se alternaron los dos escenarios hasta completar
+cinco corridas de cada uno ([`corridas.csv`](evidencia/eks/corridas.csv)).
+Con 1 réplica los tiempos fueron de 5,202 a 5,349 s; con 3, de 1,818 a
+2,616 s.
+
+Tres réplicas dieron 2,60 veces el throughput de una. Cada réplica cayó en un
+nodo distinto, así que no compitieron por CPU, pero el reparto del Service no
+es parejo y el lote dura unos 2 s, de modo que cualquier réplica que reciba
+más imágenes alarga toda la corrida. Una réplica en EKS tardó 2,1 veces lo que
+un trabajador local con el mismo límite de 2 CPU. En un t3a.xlarge, 2 vCPU son
+los dos hilos de un mismo núcleo físico, mientras que en local cada hilo podía
+caer en un núcleo distinto, y en EKS cada imagen de 3 MiB viaja por la red del
+VPC. No se midió cuánto aporta cada causa.
+
+## Evidencia del rollout, gasto y apagado
+
+La sesión se hizo con los scripts de [`deploy/nube/scripts/`](../deploy/nube/scripts/)
+y los mismos pasos del flujo de despliegue, lanzados desde la máquina del
+operador porque el flujo solo corre desde `main`.
+
+- **Clúster**. [`nodos.txt`](evidencia/eks/nodos.txt): tres nodos `Ready`
+  con Kubernetes 1.37 y la clase gp3 como predeterminada.
+- **Rollout y lote**. [`rollout-1-replica.txt`](evidencia/eks/rollout-1-replica.txt)
+  y [`rollout-3-replicas.txt`](evidencia/eks/rollout-3-replicas.txt): salida de
+  `kubectl -n filtros get pods,svc,jobs -o wide` y del despachador en la quinta
+  corrida de cada escenario. Con 3 réplicas cada trabajador quedó en un nodo
+  distinto; las imágenes son las del commit `ead7c86` en ECR.
+- **Apagado**. [`apagado.txt`](evidencia/eks/apagado.txt): `cluster.sh down`
+  borró el namespace, el clúster y sus pilas, y su verificación final dio
+  `Clúster: null · Pilas: [] · Nodos: [] · Discos: []`. Quedan ECR y el rol
+  IAM, que no cobran por hora.
+- **Gasto**. El clúster estuvo encendido 41 minutos, de 15:30 a 16:11. Con las
+  tarifas de [`scripts/README.md`](../deploy/nube/scripts/README.md), aun
+  contando los tres nodos durante toda la sesión, el gasto queda por debajo de
+  0,40 USD (0,10 USD/h del plano de control y 0,1504 USD/h por nodo).
+  <!-- PENDIENTE: captura de AWS Billing por servicio cuando se refleje el consumo, con los datos personales ocultos. -->
+
 ## Calidad de código con SonarQube
 
 ### Configuración
