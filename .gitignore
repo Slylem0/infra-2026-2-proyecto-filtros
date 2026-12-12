@@ -3,13 +3,25 @@ motor/motor
 motor/comparar
 motor/generar
 motor/arnes
-motor/prueba-gaussiano
-motor/prueba-otsu
+motor/prueba-*
 motor/*.exe
 *.o
 
 # imágenes de trabajo: la de medición la escribe el generador
 *.ppm
 *.pgm
-!motor/tests/datos/*.ppm
-!motor/tests/datos/*.pgm
+!motor/tests/datos/**/*.ppm
+!motor/tests/datos/**/*.pgm
+
+# compilación y análisis de Sonar
+build/
+compile_commands.json
+build-wrapper/
+build-wrapper-out/
+build-wrapper.log
+build-wrapper-dump.json
+
+# Python y configuración local
+__pycache__/
+*.pyc
+.env
