@@ -38,7 +38,7 @@ flowchart LR
 - Nadie empuja directo a `main`; está protegida.
 - Cada quien hace commits **desde su propia cuenta de GitHub**. El aporte a
   `main` es parte de la nota individual.
-- Ninguna credencial en el repositorio: ni llaves de cuenta de servicio, ni
-  tokens de Sonar, ni archivos de `gcloud`. Van en *Secrets* de GitHub.
+- Ninguna credencial en el repositorio. El token de Sonar y el ARN del rol van
+  en *Secrets* de GitHub. Para AWS se usa OIDC, sin llaves permanentes.
 - Los binarios y las imágenes generadas no se versionan.
-- El clúster de GKE se apaga en cuanto termina la medición: el crédito es finito.
+- El clúster de AWS EKS se elimina en cuanto termina la medición: el crédito es finito.

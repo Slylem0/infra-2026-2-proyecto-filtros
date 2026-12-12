@@ -1,0 +1,27 @@
+# Solo en EKS. El fsGroup ya da permiso de escritura en /datos.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: despachador
+  namespace: filtros
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: lote
+          image: lote:dev
+          command: ["sh", "-ec"]
+          args:
+            - |
+              sed '/^chown /d' /usr/local/bin/generar-lote.sh > /tmp/lote.sh
+              sh /tmp/lote.sh
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: datos
+              mountPath: /datos
+            - name: tmp
+              mountPath: /tmp

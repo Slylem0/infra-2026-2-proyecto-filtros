@@ -38,7 +38,7 @@ una réplica durante todo el lote.
 | `DIR_ENTRADA` | `/datos/entrada` | Imágenes del lote. |
 | `DIR_SALIDA` | `/datos/salida` | Resultados. |
 | `RUTA_CSV` | `/datos/servicio.csv` | Tabla de mediciones; se agrega una fila por corrida. |
-| `ENTORNO` | `local` | Valor de la columna `entorno` (`local`, `gke`...). |
+| `ENTORNO` | `local` | Valor de la columna `entorno` (`local`, `eks`). |
 | `TRABAJADORES` | `n/d` | Valor de la columna `trabajadores`. El despachador no puede contar las réplicas, así que quien lanza la corrida lo declara. |
 | `TIEMPO_PETICION` | `120` | Segundos máximos por petición. |
 | `REINTENTOS` | `2` | Reintentos por imagen ante 502, 503, 504 o fallos de conexión. |

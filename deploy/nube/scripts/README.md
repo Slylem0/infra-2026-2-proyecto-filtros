@@ -1,59 +1,55 @@
-# Google Cloud desde la CLI
+# Infraestructura de la sesión en AWS
 
-Ejecuta los scripts desde `deploy/nube/scripts/` con Bash y una sesión de
-`gcloud` con permisos para administrar las APIs, Artifact Registry, IAM y GKE.
-El proyecto debe tener una cuenta de facturación vinculada. Para configurar
-GitHub necesitas `gh` con acceso de escritura a los secretos y variables del
-repositorio. Para obtener las credenciales locales de GKE instala también
-`gke-gcloud-auth-plugin`.
+Se necesitan Bash, jq, AWS CLI v2 con una sesión del dueño de la cuenta,
+eksctl y kubectl. Verifique la cuenta con `aws sts get-caller-identity`.
+Use nombres exclusivos del proyecto. Los scripts actualizan la configuración
+de los repositorios, el rol y el presupuesto si ya existen con esos nombres.
 
-Define `GCP_PROJECT_ID` con el ID de tu proyecto. Los demás valores se pueden
-sobrescribir como variables de entorno.
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `AWS_REGION` | `us-east-1` | ECR y EKS |
+| `EKS_CLUSTER` | `filtros` | Nombre del clúster y etiqueta de los discos |
+| `ROLE_NAME` | `filtros-main` | Rol exclusivo del flujo |
+| `GITHUB_REPOSITORY` | `Slylem0/infra-2026-2-proyecto-filtros` | Repositorio autorizado |
+| `BUDGET_NAME` | `filtros-mensual` | Presupuesto de toda la cuenta |
+| `BUDGET_EMAIL`, `BUDGET_USD` | sin definir | Correo y límite mensual en dólares |
 
-| Variable | Valor predeterminado |
-| --- | --- |
-| `GCP_PROJECT_ID` | Obligatoria |
-| `GCP_REGION` | `us-central1` |
-| `GCP_ZONE` | `us-central1-a` |
-| `GKE_CLUSTER` | `filtros` |
-| `AR_REPO` | `filtros` |
-| `GITHUB_REPO` | `Slylem0/infra-2026-2-proyecto-filtros` |
-| `PRESUPUESTO_USD` | `150` |
-| `BILLING_ACCOUNT` | Opcional. Requerida para crear el presupuesto. |
+1. `./bootstrap.sh` prepara ECR privado. Conserva las diez imágenes más
+   recientes por repositorio, incluidas las del generador en `despachador`.
+   Sin correo omite Budgets. Con correo exige el importe y configura avisos
+   de gasto real al superar el 80 % y el 100 %. Si cambia el correo, revise
+   las suscripciones en Budgets. Las alertas pueden tardar y no cortan el gasto.
+2. `./oidc.sh` prepara el proveedor de GitHub, el rol y los comandos de
+   configuración. Se puede ejecutar antes de encender el clúster. Repítalo
+   después de cada creación para registrar la entrada de acceso de EKS.
+3. `./cluster.sh up` usa [ClusterConfig](cluster.yaml). Elegimos eksctl
+   porque agrupa la red, IAM y los nodos en pilas de CloudFormation que se
+   eliminan juntas. Los nodos usan subredes públicas sin NAT Gateway, sin
+   SSH y sin balanceador para el servicio. EBS CSI usa un rol propio por
+   cuenta de servicio. El proveedor OIDC de EKS es distinto del de GitHub.
+4. `./cluster.sh status` consulta el estado y los discos del lote.
+   `./cluster.sh down` pide el nombre como confirmación (`--yes` la omite).
+   **Borra los datos y todos los balanceadores de la VPC dedicada**. No
+   comparta esta VPC. Revisa las pilas, la red al eliminarla, los nodos, sus discos raíz y
+   los EBS etiquetados. Ante un error revise CloudFormation y EC2, corrija
+   la causa y repita el apagado. No dé por terminada la sesión con recursos
+   pendientes. ECR sigue ocupando espacio después del apagado.
 
-## Orden de uso
+## Tarifas de referencia
 
-1. Ejecuta `./bootstrap.sh`. Habilita las APIs y prepara el repositorio Docker.
-   Si defines `BILLING_ACCOUNT` con una cuenta en USD, crea un presupuesto del
-   proyecto con alertas de gasto al 25, 50, 75 y 90 %. El gasto se acumula
-   desde el día de creación del presupuesto antes de descontar créditos. Las
-   alertas son avisos y los recursos siguen activos hasta apagarlos.
-2. Ejecuta `./wif.sh`. Configura el pool y proveedor OIDC `github`, restringe
-   la federación al repositorio autorizado y concede a `github-deployer`
-   escritura en Artifact Registry y acceso de desarrollador a GKE. GitHub
-   Actions usa credenciales temporales.
-3. Ejecuta los comandos `gh secret set` y `gh variable set` impresos por
-   `wif.sh`. Los secretos son `WIF_PROVIDER` y `GCP_SA`. Las variables se
-   leen mediante `vars.*` en GitHub Actions.
-4. Ejecuta `./cluster.sh up`. Revisa la estimación y confirma con `s`.
-   El pool de tres nodos `e2-standard-4` deja espacio para las tres réplicas
-   del trabajador y el despachador. El script obtiene las credenciales del
-   clúster al terminar. La cuenta de servicio de los nodos debe tener acceso
-   de lectura al repositorio Docker para descargar imágenes privadas.
-5. Publica `trabajador:<sha>` y `despachador:<sha>` en
-   `${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}`, despliega con
-   los manifiestos de `deploy/nube/` y mide. Ejecuta `./cluster.sh status`
-   para ver los clústeres del proyecto y los nodos y discos del clúster elegido.
-6. Ejecuta `./cluster.sh down` al terminar. Confirma con `s`. Primero
-   elimina el clúster y luego busca y elimina los discos sin adjuntos con las
-   etiquetas GKE correspondientes al nombre y la zona del clúster. La
-   última lista de clústeres permite comprobar el apagado.
+Valores en USD para planear la sesión. Confirme la tarifa de Virginia del
+Norte y la versión de Kubernetes antes de crear el clúster.
 
-`up` y `down` aceptan `--yes` para confirmar de antemano. Conserva los
-mismos valores de proyecto, clúster y zona durante la medición y el apagado.
+| Concepto | Referencia oficial |
+|---|---|
+| [Plano de control de EKS](https://aws.amazon.com/eks/pricing/) | 0,10 por clúster y hora en soporte estándar |
+| [EC2 Linux bajo demanda en us-east-1](https://aws.amazon.com/ec2/instance-types/t3/) | 0,1504 por t3a.xlarge y hora, tres nodos |
+| [EBS gp3](https://aws.amazon.com/ebs/pricing/) | 0,08 por GB-mes en el ejemplo de AWS, prorrateado. Incluya los discos raíz y el PVC |
 
-Tarifas de referencia de Google Cloud para
-[VM E2](https://cloud.google.com/products/compute/pricing/general-purpose),
-[discos](https://cloud.google.com/products/block-storage),
-[IPv4 externas](https://cloud.google.com/vpc/pricing#ipaddress) y
-[gestión de GKE](https://cloud.google.com/kubernetes-engine/pricing).
+Cada trabajador pide 2 CPU. Un nodo con 2 vCPU deja menos de 2 asignables.
+Con tres nodos de 4 vCPU cabe un trabajador en cada uno y queda espacio
+para el Job y el sistema. Se eligió capacidad bajo demanda para evitar
+interrupciones durante la comparación. Vigile también los créditos de CPU
+de las T3a, las [IPv4 públicas](https://aws.amazon.com/vpc/pricing/), la
+transferencia y el [almacenamiento en ECR](https://aws.amazon.com/ecr/pricing/).
+La factura real se consulta en Billing.
