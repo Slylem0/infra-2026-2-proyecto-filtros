@@ -2,7 +2,7 @@
 
 Despliegue del servicio de filtros en un clúster administrado. Los manifiestos
 son portables: no nombran `storageClass`, anotaciones ni registros de un
-proveedor concreto (GKE o EKS).
+proveedor concreto. La sesión se hace en AWS EKS (us-east-1).
 
 | Archivo | Qué es |
 |---|---|
@@ -16,48 +16,22 @@ proveedor concreto (GKE o EKS).
 
 ## Cómo aplicar
 
-Se aplica **con Kustomize** (`-k`), no con `-f`: `kubectl apply -f deploy/nube/`
-intenta crear `kustomization.yaml` como un objeto y falla, y además no sustituye
-las imágenes.
+Desde la raíz, `kubectl kustomize deploy/nube` muestra la base con las
+imágenes de desarrollo. Se aplica con Kustomize. La [guía de la
+sesión](DESPLIEGUE.md) explica cómo usar las imágenes de ECR y medir.
 
-```console
-# 1. Apuntar las imágenes a la etiqueta inmutable (nunca latest).
-#    Requiere el binario kustomize; kubectl no trae "kustomize edit".
-$ cd deploy/nube
-$ kustomize edit set image \
-    trabajador=<REGISTRO>/trabajador:<SHA> \
-    despachador=<REGISTRO>/despachador:<SHA>
-$ cd -
+En EKS, `scripts/cluster.sh up` crea el namespace e instala EBS CSI. La
+clase predeterminada gp3 espera al primer consumidor para elegir la zona
+del disco. Por eso es normal ver el PVC en `Pending` antes del Job. Al borrar
+el PVC se elimina el disco.
 
-# 2. Revisar y aplicar.
-$ kubectl kustomize deploy/nube/            # YAML final
-$ kubectl apply -k deploy/nube/
-$ kubectl -n filtros rollout status deployment/trabajador --timeout=300s
-
-# 3. Seguir el lote y leer el throughput.
-$ kubectl -n filtros wait --for=condition=complete job/despachador --timeout=30m
-$ kubectl -n filtros logs job/despachador
-```
-
-Para medir con 1 réplica: `kubectl -n filtros scale deployment/trabajador --replicas=1`,
-esperar el rollout y volver a lanzar el Job (ver abajo).
-
-**Volver a correr el Job.** La plantilla de un Job es inmutable. El Job se
-borra solo una hora después de terminar (`ttlSecondsAfterFinished: 3600`);
-para relanzarlo antes: `kubectl -n filtros delete job despachador` y
-`kubectl apply -k deploy/nube/`. Si el CI aplica con una imagen nueva del
-despachador mientras el Job anterior aún existe, el `apply` falla por esa
-inmutabilidad.
-
-**Datos de entrada.** El PVC nace vacío. Alguien tiene que dejar el lote en
-`/datos/entrada` antes de que el despachador lo lea (que el propio despachador
-lo genere, o un paso de copia). Eso queda para el issue del despachador.
-
-**Clase de almacenamiento.** El PVC usa la clase por defecto del clúster. GKE
-trae una (`standard-rwo`). En EKS recientes no hay clase por defecto: hay que
-instalar el driver EBS CSI y marcar una clase como default, o el PVC se queda
-en `Pending`. Algunos discos tienen tamaño mínimo y el proveedor redondea hacia
-arriba los 1 GiB pedidos; no cambia nada para el lote.
+El flujo aplica primero el servicio y espera el rollout. Luego crea el Job
+con el parche [lote.yaml](scripts/lote.yaml). Un contenedor de inicio ejecuta
+el mismo generador de Compose y reutiliza la entrada si está completa.
+Omite el cambio de dueño porque Kubernetes ya asignó el grupo del volumen.
+Si se aplica la base sin el parche, hay que poblar `/datos/entrada` antes.
+Para repetir se borra el Job anterior (su plantilla es inmutable) y se
+conserva el PVC. El Job terminado se elimina al cabo de una hora.
 
 ## Justificación de `requests` y `limits`
 
@@ -81,11 +55,9 @@ contenedor puede gastar `limit × 100 ms` de CPU entre todos sus hilos.
   periodo en vez de forma continua.
 - **Limit igual a los hilos** (`2`): los dos hilos corren a la vez sin agotar
   la cuota. La capa Python casi no consume mientras el motor trabaja.
-- **Request igual al limit**: el scheduler reserva 2 núcleos completos por
-  réplica, de modo que se sabe cuánta máquina tenía cada una (es lo que pide
-  el enunciado para poder interpretar la medición) y las réplicas no se roban
-  CPU si caen en el mismo nodo. Con requests = limits en CPU y memoria el pod
-  es **Guaranteed**, el último en ser desalojado.
+- **Request igual al limit**. El planificador cuenta 2 CPU por réplica.
+  Eso no implica núcleos físicos exclusivos. Con requests y limits iguales
+  en CPU y memoria el pod tiene clase **Guaranteed**.
 
 Si se cambia `OMP_NUM_THREADS`, se cambia la CPU en la misma proporción.
 

@@ -1,9 +1,3 @@
-# Despliegue continuo a GKE (issue #21). Ver deploy/nube/DESPLIEGUE.md.
-#
-# probar -> publicar -> desplegar. Cada push a main construye las imágenes,
-# las publica en Artifact Registry con la etiqueta del commit y las aplica al
-# clúster. Sin Dockerfiles o sin clúster encendido, los pasos de nube se saltan
-# con un aviso en vez de fallar.
 name: desplegar
 
 "on":
@@ -17,9 +11,7 @@ name: desplegar
         default: ""
         type: string
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 # Un solo despliegue a la vez y sin cancelar el que está en curso: cortar un
 # rollout a la mitad deja el Deployment con réplicas de dos versiones.
@@ -27,18 +19,13 @@ concurrency:
   group: desplegar
   cancel-in-progress: false
 
-env:
-  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-  GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
-  GCP_ZONE: ${{ vars.GCP_ZONE || 'us-central1-a' }}
-  GKE_CLUSTER: ${{ vars.GKE_CLUSTER || 'filtros' }}
-  AR_REPO: ${{ vars.AR_REPO || 'filtros' }}
-
 jobs:
   probar:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
 
       - name: Compilar con avisos como errores
         id: compilar
@@ -51,180 +38,97 @@ jobs:
         if: ${{ !cancelled() && steps.compilar.outcome == 'success' }}
         run: OMP_NUM_THREADS=8 make -C motor pruebas
 
-  publicar:
+  desplegar:
     needs: probar
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    outputs:
-      listo: ${{ steps.dockerfiles.outputs.listo }}
-      imagen_trabajador: ${{ steps.imagenes.outputs.trabajador }}
-      imagen_despachador: ${{ steps.imagenes.outputs.despachador }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+      REPLICAS: ${{ inputs.replicas || '3' }}
     steps:
-      - uses: actions/checkout@v4
-
-      # Mientras los Dockerfiles no existan, main no se rompe: el resto del
-      # job y el despliegue se saltan con un aviso.
-      - name: Comprobar los Dockerfiles
-        id: dockerfiles
-        env:
-          HASH_TRABAJADOR: ${{ hashFiles('trabajador/Dockerfile') }}
-          HASH_DESPACHADOR: ${{ hashFiles('despachador/Dockerfile') }}
-        run: |
-          faltan=""
-          [ -n "$HASH_TRABAJADOR" ] || faltan="$faltan trabajador/Dockerfile"
-          [ -n "$HASH_DESPACHADOR" ] || faltan="$faltan despachador/Dockerfile"
-          if [ -n "$faltan" ]; then
-            echo "::notice title=Despliegue saltado::Falta:${faltan}. No se construyen ni se despliegan imágenes."
-            echo "listo=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "listo=true" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - name: Comprobar la configuración
-        if: steps.dockerfiles.outputs.listo == 'true'
         env:
-          WIF_PROVIDER: ${{ secrets.WIF_PROVIDER }}
-          GCP_SA: ${{ secrets.GCP_SA }}
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
         run: |
-          error=0
-          [ -n "$GCP_PROJECT_ID" ] || { echo "::error::Falta la variable del repositorio GCP_PROJECT_ID"; error=1; }
-          [ -n "$WIF_PROVIDER" ] || { echo "::error::Falta el secreto WIF_PROVIDER (salida de wif.sh)"; error=1; }
-          [ -n "$GCP_SA" ] || { echo "::error::Falta el secreto GCP_SA (salida de wif.sh)"; error=1; }
-          exit "$error"
+          for clave in AWS_REGION EKS_CLUSTER AWS_ROLE_ARN; do
+            if [[ -z "${!clave}" ]]; then
+              echo "::error::Falta $clave. Consulte deploy/nube/scripts/oidc.sh"
+              exit 1
+            fi
+          done
+          [[ "$REPLICAS" =~ ^[123]$ ]] || { echo "::error::Se admiten de 1 a 3 réplicas"; exit 1; }
 
-      - name: Nombrar las imágenes
-        id: imagenes
-        if: steps.dockerfiles.outputs.listo == 'true'
-        run: |
-          base="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${AR_REPO}"
-          echo "trabajador=${base}/trabajador:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-          echo "despachador=${base}/despachador:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
-
-      - name: Autenticarse en Google Cloud
-        if: steps.dockerfiles.outputs.listo == 'true'
-        uses: google-github-actions/auth@v2
+      - name: Obtener credenciales temporales
+        uses: aws-actions/configure-aws-credentials@00943011d9042930efac3dcd3a170e4273319bc8 # v5.1.0
         with:
-          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.GCP_SA }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Instalar gcloud
-        if: steps.dockerfiles.outputs.listo == 'true'
-        uses: google-github-actions/setup-gcloud@v2
-
-      - name: Configurar Docker para Artifact Registry
-        if: steps.dockerfiles.outputs.listo == 'true'
-        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
-
-      # Contexto en la raíz del repositorio: el trabajador necesita las fuentes
-      # de motor/ para compilarlo dentro de la imagen.
-      - name: Construir y publicar el trabajador
-        if: steps.dockerfiles.outputs.listo == 'true'
-        env:
-          IMAGEN: ${{ steps.imagenes.outputs.trabajador }}
+      - name: Publicar las imágenes que falten en ECR
         run: |
-          docker build -f trabajador/Dockerfile -t "$IMAGEN" .
-          docker push "$IMAGEN"
+          cuenta=$(aws sts get-caller-identity --query Account --output text)
+          registro="$cuenta.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registro"
+          publicar() {
+            local imagen="$registro/$1:$2" error
+            if error=$(aws ecr describe-images --repository-name "$1" --image-ids "imageTag=$2" 2>&1); then
+              echo "Ya existe $imagen"
+            elif [[ $error == *"(ImageNotFoundException)"* ]]; then
+              docker build -f "$3" -t "$imagen" .
+              docker push "$imagen"
+            else
+              echo "$error" >&2
+              exit 1
+            fi
+          }
+          publicar trabajador "$GITHUB_SHA" trabajador/Dockerfile
+          publicar despachador "$GITHUB_SHA" despachador/Dockerfile
+          publicar despachador "lote-$GITHUB_SHA" deploy/local/Dockerfile.lote
+          echo "REGISTRO=$registro" >> "$GITHUB_ENV"
 
-      - name: Construir y publicar el despachador
-        if: steps.dockerfiles.outputs.listo == 'true'
-        env:
-          IMAGEN: ${{ steps.imagenes.outputs.despachador }}
-        run: |
-          docker build -f despachador/Dockerfile -t "$IMAGEN" .
-          docker push "$IMAGEN"
-
-  desplegar:
-    needs: publicar
-    if: needs.publicar.outputs.listo == 'true'
-    runs-on: ubuntu-latest
-    env:
-      IMAGEN_TRABAJADOR: ${{ needs.publicar.outputs.imagen_trabajador }}
-      IMAGEN_DESPACHADOR: ${{ needs.publicar.outputs.imagen_despachador }}
-      REPLICAS: ${{ inputs.replicas }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Autenticarse en Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.GCP_SA }}
-
-      - name: Instalar gcloud
-        uses: google-github-actions/setup-gcloud@v2
-
-      # El clúster solo vive durante las mediciones. Si no existe, las imágenes
-      # quedan publicadas y el despliegue se salta sin fallar. Un error de
-      # permisos sí falla: list devuelve código distinto de cero.
-      - name: Comprobar si el clúster existe
+      - name: Consultar el clúster
         id: cluster
         run: |
-          nombre=$(gcloud container clusters list \
-            --project "$GCP_PROJECT_ID" --zone "$GCP_ZONE" \
-            --filter "name=${GKE_CLUSTER}" --format "value(name)")
-          if [ "$nombre" = "$GKE_CLUSTER" ]; then
-            echo "existe=true" >> "$GITHUB_OUTPUT"
+          if error=$(aws eks describe-cluster --name "$EKS_CLUSTER" 2>&1); then
+            aws eks update-kubeconfig --name "$EKS_CLUSTER"
+            echo "activo=true" >> "$GITHUB_OUTPUT"
+          elif [[ $error == *"(ResourceNotFoundException)"* ]]; then
+            echo "::notice::Imágenes publicadas. Se omite el despliegue porque no existe $EKS_CLUSTER en $AWS_REGION."
           else
-            echo "::notice title=Despliegue saltado::El clúster ${GKE_CLUSTER} no existe en ${GCP_ZONE}. Imágenes publicadas: ${IMAGEN_TRABAJADOR}, ${IMAGEN_DESPACHADOR}"
-            echo "existe=false" >> "$GITHUB_OUTPUT"
-            {
-              echo "## Despliegue saltado"
-              echo
-              echo "El clúster \`${GKE_CLUSTER}\` no existe en \`${GCP_ZONE}\`. Imágenes publicadas:"
-              echo
-              echo "- \`${IMAGEN_TRABAJADOR}\`"
-              echo "- \`${IMAGEN_DESPACHADOR}\`"
-            } >> "$GITHUB_STEP_SUMMARY"
+            echo "$error" >&2
+            exit 1
           fi
 
-      - name: Obtener credenciales del clúster
-        if: steps.cluster.outputs.existe == 'true'
-        uses: google-github-actions/get-gke-credentials@v2
-        with:
-          cluster_name: ${{ env.GKE_CLUSTER }}
-          location: ${{ env.GCP_ZONE }}
-          project_id: ${{ env.GCP_PROJECT_ID }}
-
-      - name: Fijar las imágenes del commit
-        if: steps.cluster.outputs.existe == 'true'
+      - name: Desplegar y lanzar el lote después del rollout
+        if: steps.cluster.outputs.activo == 'true'
         working-directory: deploy/nube
+        shell: bash
         run: |
-          kustomize edit set image "trabajador=${IMAGEN_TRABAJADOR}" "despachador=${IMAGEN_DESPACHADOR}"
-          if [ -n "$REPLICAS" ]; then
-            case "$REPLICAS" in
-              *[!0-9]*) echo "::error::replicas debe ser un entero, no '$REPLICAS'"; exit 1 ;;
-            esac
-            kustomize edit set replicas "trabajador=${REPLICAS}"
-          fi
-          kustomize build . | grep -E '^\s+(image|replicas):'
-
-      # La plantilla de un Job es inmutable: si el despachador anterior sigue
-      # ahí, apply con una imagen nueva falla. Se borra y se vuelve a crear.
-      - name: Aplicar los manifiestos
-        if: steps.cluster.outputs.existe == 'true'
-        run: |
+          # El operador ya creó el namespace. El rol solo edita dentro de filtros.
+          kustomize edit remove resource namespace.yaml
+          kustomize edit set image "trabajador=$REGISTRO/trabajador:$GITHUB_SHA" \
+            "despachador=$REGISTRO/despachador:$GITHUB_SHA"
+          mkdir -p "$RUNNER_TEMP/job"
+          cp -r . "$RUNNER_TEMP/job/"
+          kustomize edit set replicas "trabajador=$REPLICAS"
+          # Renderizar el Job por separado para no medir durante el cambio de réplicas.
+          kustomize edit remove resource despachador-job.yaml
           kubectl -n filtros delete job despachador --ignore-not-found --wait=true
-          kubectl apply -k deploy/nube/
-
-      - name: Esperar el rollout del trabajador
-        if: steps.cluster.outputs.existe == 'true'
-        run: kubectl -n filtros rollout status deployment/trabajador --timeout=300s
-
-      - name: Evidencia del despliegue
-        if: ${{ !cancelled() && steps.cluster.outputs.existe == 'true' }}
-        run: |
-          {
-            echo "## Despliegue en ${GKE_CLUSTER} (${GCP_ZONE})"
-            echo
-            echo "Commit \`${GITHUB_SHA}\`"
-            echo
-            echo "| Componente | Imagen desplegada |"
-            echo "|---|---|"
-            echo "| trabajador | \`${IMAGEN_TRABAJADOR}\` |"
-            echo "| despachador | \`${IMAGEN_DESPACHADOR}\` |"
-            echo
-            echo "### kubectl -n filtros get pods -o wide"
-            echo
-            echo '```'
-            kubectl -n filtros get pods -o wide 2>&1 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          kubectl apply -k .
+          kubectl -n filtros rollout status deployment/trabajador --timeout=300s
+          cd "$RUNNER_TEMP/job"
+          kustomize edit remove resource configmap.yaml datos-pvc.yaml trabajador-deployment.yaml trabajador-service.yaml
+          kustomize edit add patch --path scripts/lote.yaml
+          kustomize edit set image "lote=$REGISTRO/despachador:lote-$GITHUB_SHA"
+          kubectl kustomize . | kubectl set env --local -f - --containers=despachador \
+            ENTORNO=eks TRABAJADORES="$REPLICAS" -o yaml | kubectl apply -f -
+          kubectl -n filtros wait --for=condition=complete job/despachador --timeout=30m
+          kubectl -n filtros logs job/despachador -c despachador | tee -a "$GITHUB_STEP_SUMMARY"
