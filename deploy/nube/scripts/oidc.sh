@@ -47,7 +47,18 @@ else
     args=(--cluster-name "$EKS_CLUSTER" --principal-arn "$arn")
     entrada=$(existe ResourceNotFoundException eks describe-access-entry "${args[@]}")
     if [[ $entrada == null ]]; then
-        aws eks create-access-entry "${args[@]}"
+        # Un rol recién creado tarda unos segundos en ser válido para EKS.
+        for intento in {1..12}; do
+            if error=$(aws eks create-access-entry "${args[@]}" 2>&1); then
+                break
+            elif [[ $error == *"(InvalidParameterException)"* && $intento -lt 12 ]]; then
+                echo "Esperando a que IAM propague $rol ($intento/12)" >&2
+                sleep 5
+            else
+                echo "$error" >&2
+                exit 1
+            fi
+        done
     fi
     aws eks associate-access-policy "${args[@]}" \
         --policy-arn arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy \

@@ -94,19 +94,48 @@ de [servicio.csv](../mediciones/servicio.csv). Se usará el mismo criterio en EK
 |---|---:|---:|---:|---:|
 | Local | 1 | 64 | 2,490 | 25,7 |
 | Local | 4 | 64 | 0,663 | 96,6 |
-| AWS EKS | 1 | 64 | PENDIENTE | PENDIENTE |
-| AWS EKS | 3 | 64 | PENDIENTE | PENDIENTE |
+| AWS EKS | 1 | 64 | 5,292 | 12,1 |
+| AWS EKS | 3 | 64 | 2,038 | 31,4 |
 
-<!-- PENDIENTE: incorporar los tiempos y el throughput de EKS con 1 y 3 réplicas. -->
+Las corridas de EKS se hicieron el 12 de diciembre de 2026 en us-east-1, con
+tres nodos t3a.xlarge, la imagen del commit `ead7c86` y la misma
+configuración que en local: cadena `gris,gaussiano,sobel,otsu`, concurrencia 8
+y 2 hilos por trabajador. Se alternaron los dos escenarios hasta completar
+cinco corridas de cada uno ([`corridas.csv`](evidencia/eks/corridas.csv)).
+Con 1 réplica los tiempos fueron de 5,202 a 5,349 s; con 3, de 1,818 a
+2,616 s.
+
+Tres réplicas dieron 2,60 veces el throughput de una. Cada réplica cayó en un
+nodo distinto, así que no compitieron por CPU, pero el reparto del Service no
+es parejo y el lote dura unos 2 s, de modo que cualquier réplica que reciba
+más imágenes alarga toda la corrida. Una réplica en EKS tardó 2,1 veces lo que
+un trabajador local con el mismo límite de 2 CPU. En un t3a.xlarge, 2 vCPU son
+los dos hilos de un mismo núcleo físico, mientras que en local cada hilo podía
+caer en un núcleo distinto, y en EKS cada imagen de 3 MiB viaja por la red del
+VPC. No se midió cuánto aporta cada causa.
 
 ## Evidencia del rollout, gasto y apagado
 
-- **Rollout y lote**. PENDIENTE.
-  <!-- PENDIENTE: capturas de kubectl -n filtros get pods,svc,jobs para ambos escenarios, SHA y salida del despachador. -->
-- **Apagado**. PENDIENTE.
-  <!-- PENDIENTE: salida de cluster.sh down con la verificación final. -->
-- **Gasto**. PENDIENTE.
-  <!-- PENDIENTE: captura de AWS Billing con el gasto de la sesión y los datos personales ocultos. -->
+La sesión se hizo con los scripts de [`deploy/nube/scripts/`](../deploy/nube/scripts/)
+y los mismos pasos del flujo de despliegue, lanzados desde la máquina del
+operador porque el flujo solo corre desde `main`.
+
+- **Clúster**. [`nodos.txt`](evidencia/eks/nodos.txt): tres nodos `Ready`
+  con Kubernetes 1.37 y la clase gp3 como predeterminada.
+- **Rollout y lote**. [`rollout-1-replica.txt`](evidencia/eks/rollout-1-replica.txt)
+  y [`rollout-3-replicas.txt`](evidencia/eks/rollout-3-replicas.txt): salida de
+  `kubectl -n filtros get pods,svc,jobs -o wide` y del despachador en la quinta
+  corrida de cada escenario. Con 3 réplicas cada trabajador quedó en un nodo
+  distinto; las imágenes son las del commit `ead7c86` en ECR.
+- **Apagado**. [`apagado.txt`](evidencia/eks/apagado.txt): `cluster.sh down`
+  borró el namespace, el clúster y sus pilas, y su verificación final dio
+  `Clúster: null · Pilas: [] · Nodos: [] · Discos: []`. Quedan ECR y el rol
+  IAM, que no cobran por hora.
+- **Gasto**. El clúster estuvo encendido 41 minutos, de 15:30 a 16:11. Con las
+  tarifas de [`scripts/README.md`](../deploy/nube/scripts/README.md), aun
+  contando los tres nodos durante toda la sesión, el gasto queda por debajo de
+  0,40 USD (0,10 USD/h del plano de control y 0,1504 USD/h por nodo).
+  <!-- PENDIENTE: captura de AWS Billing por servicio cuando se refleje el consumo, con los datos personales ocultos. -->
 
 ## Calidad de código con SonarQube
 
