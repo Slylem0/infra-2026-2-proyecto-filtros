@@ -13,7 +13,7 @@ el despliegue y las conclusiones.
 |---|---|---|
 | Pablo Nicolás Marín González | 2459440 | pablo.nicolas.marin@correounivalle.edu.co |
 | Kevin Steven Rico González | 2411024 | kevin.rico@correounivalle.edu.co |
-| María Fernanda Betancourt | <!-- PENDIENTE: código de María Fernanda --> | maria.fernanda.betancourt@correounivalle.edu.co |
+| María Fernanda Betancourt | 202459510 | maria.fernanda.betancourt@correounivalle.edu.co |
 
 ## Qué trae el repositorio
 
