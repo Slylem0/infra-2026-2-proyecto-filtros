@@ -17,12 +17,19 @@ elif ! jq -e '.ClientIDList | index("sts.amazonaws.com")' <<<"$actual" >/dev/nul
     echo "El proveedor compartido no admite sts.amazonaws.com" >&2
     exit 1
 fi
-trust=$(cat <<JSON
-{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$proveedor"},
- "Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{
- "$host:aud":"sts.amazonaws.com","$host:sub":"repo:$repo:ref:refs/heads/main"}}}]}
-JSON
-)
+# GitHub puede emitir el sub con los ID inmutables del dueño y del repositorio
+# (repo:dueño@id/repo@id:...). Se admiten las dos formas, siempre solo main.
+subs=$(jq -cn --arg r "repo:$repo" '[$r + ":ref:refs/heads/main"]')
+if prefijo=$(gh api "repos/$repo/actions/oidc/customization/sub" \
+        --jq 'select(.use_immutable_subject) | .sub_claim_prefix' 2>/dev/null) && [[ -n $prefijo ]]; then
+    subs=$(jq -c --arg p "$prefijo" '. + [$p + ":ref:refs/heads/main"] | unique' <<<"$subs")
+else
+    echo "No se pudo leer el formato del sub en GitHub; se usa repo:$repo." >&2
+fi
+trust=$(jq -cn --arg p "$proveedor" --arg h "$host" --argjson subs "$subs" '{
+  Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{Federated:$p},
+  Action:"sts:AssumeRoleWithWebIdentity",Condition:{StringEquals:{
+  ($h + ":aud"):"sts.amazonaws.com",($h + ":sub"):$subs}}}]}')
 actual=$(existe NoSuchEntity iam get-role --role-name "$rol")
 if [[ $actual == null ]]; then
     aws iam create-role --role-name "$rol" --assume-role-policy-document "$trust"
