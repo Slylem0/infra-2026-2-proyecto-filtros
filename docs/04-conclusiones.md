@@ -78,14 +78,14 @@ reparto ideal. No se midió cuánto aporta cada causa.
 ### Lectura de las cifras
 
 Con el mismo lote, la misma cadena, concurrencia 8 y 2 hilos por réplica, la
-mediana de cuatro corridas fue de 5,292 s con una réplica y de 2,038 s con
-tres: 12,1 y 31,4 imágenes por segundo
+mediana de cuatro corridas fue de 5,352 s con una réplica y de 1,901 s con
+tres. El throughput fue de 12,0 y 33,7 imágenes por segundo
 ([`servicio.csv`](../mediciones/servicio.csv),
-[`03-despliegue.md`](03-despliegue.md#throughput)). Tres réplicas dieron 2,60
-veces el throughput de una, una eficiencia de 0,87 por réplica.
+[`03-despliegue.md`](03-despliegue.md#throughput)). Tres réplicas dieron 2,82
+veces el throughput de una, una eficiencia de 0,94 por réplica.
 
-Una réplica en EKS fue 2,1 veces más lenta que un trabajador local con el
-mismo límite de 2 CPU (5,292 frente a 2,490 s). En un t3a.xlarge esas 2 vCPU
+Una réplica en EKS tardó 2,15 veces lo que tardó un trabajador local con el
+mismo límite de 2 CPU (5,352 frente a 2,490 s). En un t3a.xlarge esas 2 vCPU
 son los dos hilos de un solo núcleo físico, y cada imagen de 3 MiB cruza la
 red del VPC en vez del puente de Docker. No se midió cuánto pesa cada causa.
 
@@ -96,7 +96,7 @@ cada una. En el motor, pasar la cadena de 2 a 4 y a 8 hilos llevó el speedup
 de 1,73 a 2,88 y a 3,44, con eficiencias de 0,86, 0,72 y 0,43
 ([`02-motor.md`](02-motor.md)). Multiplicar las réplicas mantuvo la
 eficiencia más alta: 0,94 con cuatro trabajadores en local (3,76 veces) y
-0,87 con tres réplicas en EKS (2,60 veces). Las imágenes del lote son
+0,94 con tres réplicas en EKS (2,82 veces). Las imágenes del lote son
 independientes, así que más réplicas no comparten memoria ni sincronizan
 entre sí, mientras que más hilos dentro de una imagen chocan con la parte
 secuencial y el ancho de banda de memoria. Las dos series no son del todo
@@ -115,15 +115,10 @@ imágenes de 1024x1024.
 
 ### Límites encontrados
 
-- Las corridas de EKS se lanzaron desde la máquina del operador con los
-  mismos pasos del flujo, no desde Actions, porque el flujo y el rol OIDC
-  solo admiten `main` y el cambio aún no estaba integrado.
-- Cinco corridas por escenario y lotes de unos 2 s con tres réplicas: la
-  quinta corrida con tres réplicas (2,616 s) se alejó un 28 % de la mediana.
+Solo se hicieron cinco corridas por escenario. Con tres réplicas, la quinta
+corrida (2,554 s) superó la mediana en un 34 %.
 
 ### Qué haríamos distinto
 
-- Integrar la configuración de la nube antes de la semana de entrega, para
-  medir desde el flujo de Actions y no desde una máquina.
 - Repetir la corrida de una réplica con 4 hilos y 4 CPU, y en otro tipo de
   nodo, para separar el efecto de la CPU del de la red.
