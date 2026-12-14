@@ -35,6 +35,11 @@ en `/tmp`, sin capacidades adicionales.
 
 ## Despliegue en AWS con EKS
 
+El enunciado propone GKE con los cupones del curso. Con autorización del
+profesor, el equipo desplegó en AWS EKS. ECR cumple la función de Artifact
+Registry, OIDC de GitHub con un rol IAM la de Workload Identity Federation
+y AWS Billing la de la facturación de Google Cloud.
+
 Los [manifiestos](../deploy/nube/README.md) agrupan el servicio en el
 namespace `filtros`. El ConfigMap fija dos hilos OpenMP, concurrencia 8
 y la cadena `gris,gaussiano,sobel,otsu`. El Deployment mantiene los
@@ -86,55 +91,65 @@ detalla cómo repetir la medición y borrar los recursos ese mismo día.
 
 ## Throughput
 
-Se divide el tamaño del lote por la mediana del tiempo. Para cada escenario
-local se descarta la primera de cinco corridas y se toman las cuatro restantes
-de [servicio.csv](../mediciones/servicio.csv). Se usará el mismo criterio en EKS.
+En los cuatro escenarios se descartó la primera corrida y se tomó la mediana
+de las corridas 2 a 5 de [servicio.csv](../mediciones/servicio.csv). El
+throughput se calculó dividiendo las 64 imágenes por la mediana sin redondear.
 
 | Entorno | Trabajadores | Imágenes | Mediana (s) | Imágenes/s |
 |---|---:|---:|---:|---:|
 | Local | 1 | 64 | 2,490 | 25,7 |
 | Local | 4 | 64 | 0,663 | 96,6 |
-| AWS EKS | 1 | 64 | 5,292 | 12,1 |
-| AWS EKS | 3 | 64 | 2,038 | 31,4 |
+| AWS EKS | 1 | 64 | 5,352 | 12,0 |
+| AWS EKS | 3 | 64 | 1,901 | 33,7 |
 
-Las corridas de EKS se hicieron el 12 de diciembre de 2026 en us-east-1, con
-tres nodos t3a.xlarge, la imagen del commit `ead7c86` y la misma
-configuración que en local: cadena `gris,gaussiano,sobel,otsu`, concurrencia 8
-y 2 hilos por trabajador. Se alternaron los dos escenarios hasta completar
-cinco corridas de cada uno ([`corridas.csv`](evidencia/eks/corridas.csv)).
-Con 1 réplica los tiempos fueron de 5,202 a 5,349 s; con 3, de 1,818 a
-2,616 s.
+El 13 de diciembre de 2026, el flujo `desplegar` de GitHub Actions desplegó
+el servicio y midió el lote en cada corrida de EKS. Se alternaron los valores
+1 y 3 de `replicas` en diez ejecuciones de `workflow_dispatch`
+([tiempos por ejecución](evidencia/eks/corridas.csv)). Se usaron tres nodos
+t3a.xlarge en us-east-1 y la misma configuración que en local, con la cadena
+`gris,gaussiano,sobel,otsu`, concurrencia 8 y 2 hilos por trabajador.
 
-Tres réplicas dieron 2,60 veces el throughput de una. Cada réplica cayó en un
-nodo distinto, así que no compitieron por CPU, pero el reparto del Service no
-es parejo y el lote dura unos 2 s, de modo que cualquier réplica que reciba
-más imágenes alarga toda la corrida. Una réplica en EKS tardó 2,1 veces lo que
-un trabajador local con el mismo límite de 2 CPU. En un t3a.xlarge, 2 vCPU son
+| Corrida | Actions con 1 réplica | Actions con 3 réplicas |
+|---:|---:|---:|
+| 1 | [49164257410](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49164257410) | [49164391441](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49164391441) |
+| 2 | [49164508387](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49164508387) | [49164622702](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49164622702) |
+| 3 | [49164729933](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49164729933) | [49164872262](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49164872262) |
+| 4 | [49164975696](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49164975696) | [49165145440](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49165145440) |
+| 5 | [49165249042](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49165249042) | [49165411995](https://github.com/Slylem0/infra-2026-2-proyecto-filtros/actions/runs/49165411995) |
+
+En las cuatro corridas retenidas, los tiempos fueron de 5,230 a 5,437 s con
+una réplica y de 1,799 a 2,554 s con tres. Tres réplicas dieron 2,82 veces
+el throughput de una. En la quinta corrida cada réplica quedó en un nodo
+distinto. Un reparto desigual de las conexiones del Service podría alargar
+el lote, pero no se midió cuántas imágenes recibió cada réplica.
+
+Una réplica en EKS tardó 2,15 veces lo que tardó un trabajador local
+(5,352 frente a 2,490 s) con el mismo límite de 2 CPU. En un t3a.xlarge, 2 vCPU son
 los dos hilos de un mismo núcleo físico, mientras que en local cada hilo podía
 caer en un núcleo distinto, y en EKS cada imagen de 3 MiB viaja por la red del
 VPC. No se midió cuánto aporta cada causa.
 
 ## Evidencia del rollout, gasto y apagado
 
-La sesión se hizo con los scripts de [`deploy/nube/scripts/`](../deploy/nube/scripts/)
-y los mismos pasos del flujo de despliegue, lanzados desde la máquina del
-operador porque el flujo solo corre desde `main`.
+El flujo `desplegar` asumió el rol IAM mediante OIDC de GitHub, fijó las
+imágenes y las réplicas con Kustomize y aplicó los manifiestos con
+`kubectl apply`. Esperó a que terminara el rollout del trabajador antes de
+crear el Job y recogió la salida del despachador al terminar el lote.
 
-- **Clúster**. [`nodos.txt`](evidencia/eks/nodos.txt): tres nodos `Ready`
-  con Kubernetes 1.37 y la clase gp3 como predeterminada.
-- **Rollout y lote**. [`rollout-1-replica.txt`](evidencia/eks/rollout-1-replica.txt)
-  y [`rollout-3-replicas.txt`](evidencia/eks/rollout-3-replicas.txt): salida de
-  `kubectl -n filtros get pods,svc,jobs -o wide` y del despachador en la quinta
-  corrida de cada escenario. Con 3 réplicas cada trabajador quedó en un nodo
-  distinto; las imágenes son las del commit `ead7c86` en ECR.
-- **Apagado**. [`apagado.txt`](evidencia/eks/apagado.txt): `cluster.sh down`
-  borró el namespace, el clúster y sus pilas, y su verificación final dio
-  `Clúster: null · Pilas: [] · Nodos: [] · Discos: []`. Quedan ECR y el rol
-  IAM, que no cobran por hora.
-- **Gasto**. El clúster estuvo encendido 41 minutos, de 15:30 a 16:11. Con las
-  tarifas de [`scripts/README.md`](../deploy/nube/scripts/README.md), aun
-  contando los tres nodos durante toda la sesión, el gasto queda por debajo de
-  0,40 USD (0,10 USD/h del plano de control y 0,1504 USD/h por nodo).
+- [Nodos del clúster](evidencia/eks/nodos.txt). Los tres nodos estaban
+  `Ready` con Kubernetes 1.37.3.
+- [Una réplica](evidencia/eks/rollout-1-replica.txt) y
+  [tres réplicas](evidencia/eks/rollout-3-replicas.txt). Cada extracto reúne
+  el registro de Actions de la quinta corrida y la consulta posterior de pods,
+  servicios y Jobs. Ambos Jobs usaron la imagen del commit `704020a` en ECR.
+- [Apagado](evidencia/eks/apagado.txt). `cluster.sh down --yes` borró el
+  namespace, el clúster y sus pilas. La verificación final dio
+  `Clúster: null · Pilas: [] · Nodos: [] · Discos: []`.
+- **Gasto**. La sesión duró 44 min 49 s, de 15:51:00 a 16:35:49, hora de
+  Colombia (UTC−5). Con las [tarifas](../deploy/nube/scripts/README.md)
+  de 0,10 USD/h por el plano de control y 0,1504 USD/h por nodo t3a.xlarge,
+  contar los tres nodos durante los 45 minutos completos da una cota de
+  0,4134 USD para esos recursos (0,75 × (0,10 + 3 × 0,1504)).
   <!-- PENDIENTE: captura de AWS Billing por servicio cuando se refleje el consumo, con los datos personales ocultos. -->
 
 ## Calidad de código con SonarQube

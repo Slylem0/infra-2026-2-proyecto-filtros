@@ -1,20 +1,21 @@
-$ ./cluster.sh down --yes   # 12-dic-2026, hora de Colombia (UTC-5)
 Cuenta <cuenta> · us-east-1 · filtros
-Added new context arn:aws:eks:us-east-1:<cuenta>:cluster/filtros to /tmp/tmp.xjBmXpIM6U/config
+Added new context arn:aws:eks:us-east-1:<cuenta>:cluster/filtros to /tmp/tmp.sDwRTCkX40/config
 namespace "filtros" deleted
-2026-12-12 15:57:42 [ℹ]  deleting EKS cluster "filtros"
-2026-12-12 15:57:43 [ℹ]  will drain 0 unmanaged nodegroup(s) in cluster "filtros"
-2026-12-12 15:57:44 [ℹ]  deleted 0 Fargate profile(s)
-2026-12-12 15:57:45 [ℹ]  cleaning up AWS load balancers created by Kubernetes objects of Kind Service, Ingress, or Gateway
-2026-12-12 15:57:49 [ℹ]  
-4 sequential tasks: { delete nodegroup "calculo", delete IAM OIDC provider, 
-    2 parallel sub-tasks: { 
+2026-12-13 16:22:21 [ℹ]  deleting EKS cluster "filtros"
+2026-12-13 16:22:22 [ℹ]  will drain 0 unmanaged nodegroup(s) in cluster "filtros"
+2026-12-13 16:22:23 [ℹ]  deleted 0 Fargate profile(s)
+2026-12-13 16:22:25 [ℹ]  cleaning up AWS load balancers created by Kubernetes objects of Kind Service, Ingress, or Gateway
+2026-12-13 16:22:29 [ℹ]
+4 sequential tasks: { delete nodegroup "calculo", delete IAM OIDC provider,
+    2 parallel sub-tasks: {
         delete addon IAM "eksctl-filtros-addon-aws-ebs-csi-driver",
         delete addon IAM "eksctl-filtros-addon-vpc-cni",
-2026-12-12 15:57:50 [ℹ]  will delete stack "eksctl-filtros-nodegroup-calculo"
-2026-12-12 16:07:04 [ℹ]  will delete stack "eksctl-filtros-addon-vpc-cni"
-2026-12-12 16:07:04 [ℹ]  will delete stack "eksctl-filtros-addon-aws-ebs-csi-driver"
-2026-12-12 16:07:35 [ℹ]  will delete stack "eksctl-filtros-cluster"
-2026-12-12 16:10:38 [✔]  all cluster resources were deleted
+    }, delete cluster control plane "filtros"
+}
+2026-12-13 16:22:30 [ℹ]  will delete stack "eksctl-filtros-nodegroup-calculo"
+2026-12-13 16:31:33 [ℹ]  will delete stack "eksctl-filtros-addon-vpc-cni"
+2026-12-13 16:31:33 [ℹ]  will delete stack "eksctl-filtros-addon-aws-ebs-csi-driver"
+2026-12-13 16:32:04 [ℹ]  will delete stack "eksctl-filtros-cluster"
+2026-12-13 16:35:49 [✔]  all cluster resources were deleted
 Clúster: null · Pilas: [] · Nodos: [] · Discos: []
 Apagado verificado. ECR, IAM y el presupuesto se conservan.
